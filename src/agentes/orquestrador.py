@@ -1,0 +1,504 @@
+"""Orquestrador: o laço de controle que escolhe a próxima etapa.
+
+Fases: Briefing -> Planejador -> (Executor -> Verificador)* -> Revisor -> entrega,
+com o Porteiro em todo acesso a ferramentas e ao humano.
+
+A execução só sai do laço por quatro motivos: entrega comprovada, dúvida que é do humano
+(ele manda parar), trava acionada que o humano decide encerrar, ou orçamento esgotado.
+Qualquer outra parada é defeito.
+"""
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from .ambiente import Ambiente
+from .fases import (
+    ESQUEMA_BRIEFING,
+    ESQUEMA_REVISAO,
+    SISTEMA_BRIEFING,
+    SISTEMA_EXECUTOR,
+    SISTEMA_PLANEJADOR,
+    SISTEMA_REVISOR,
+)
+from .ferramentas import Caixa, ResultadoFerramenta
+from .humano import Humano, Intervencao, RespostaHumano
+from .modelo import Modelo, RecusaDoModelo, Resposta
+from .orcamento import LimitesOrcamento, Orcamento
+from .plano import ESQUEMA_PLANO, comando_de_verificacao_valido, ordem_topologica, validar_plano
+from .porteiro import Porteiro
+from .quadro import Quadro
+from .registro import Registro
+from .verificador import Verificador
+
+FERRAMENTAS_CORRECAO = ["listar_arquivos", "ler_arquivo", "escrever_arquivo", "rodar_python", "rodar_testes"]
+
+
+class OrcamentoEsgotado(Exception):
+    pass
+
+
+class Parada(Exception):
+    """O humano mandou parar."""
+
+
+@dataclass
+class Resultado:
+    status: str  # entregue | entregue_com_pendencias | parado_pelo_humano | orcamento_esgotado | plano_invalido
+    motivo: str
+    entrega: Path
+    pasta_estado: Path
+    orcamento: dict
+
+
+def _arquivos(pasta: Path) -> list[Path]:
+    saida = []
+    for p in sorted(pasta.rglob("*")):
+        rel = p.relative_to(pasta)
+        if p.is_file() and not any(x.startswith(".") or x == "__pycache__" for x in rel.parts):
+            saida.append(p)
+    return saida
+
+
+class Orquestrador:
+    def __init__(
+        self,
+        modelo: Modelo,
+        humano: Humano,
+        pasta_trabalho: Path,
+        pasta_estado: Path | None = None,
+        limites: LimitesOrcamento | None = None,
+        entradas: list[str] | None = None,
+    ):
+        self.modelo = modelo
+        self.humano = humano
+        self.pasta = Path(pasta_trabalho).resolve()
+        self.pasta.mkdir(parents=True, exist_ok=True)
+        self.estado = Path(pasta_estado or self.pasta.parent / f"{self.pasta.name}.estado").resolve()
+        if self.estado == self.pasta or self.pasta in self.estado.parents:
+            raise ValueError("a pasta de estado precisa ficar fora da pasta de trabalho")
+        self.estado.mkdir(parents=True, exist_ok=True)
+        self.limites = limites or LimitesOrcamento()
+        self.registro = Registro(self.estado / "registro.jsonl")
+        self.quadro = Quadro.carregar_ou_novo(self.estado / "quadro.json")
+        if "arquivos_iniciais" not in self.quadro.dados:
+            iniciais = [str(p) for p in _arquivos(self.pasta)]
+            self.quadro.dados["arquivos_iniciais"] = iniciais
+            self.quadro.dados["entradas"] = [str((self.pasta / e).resolve()) for e in entradas] if entradas is not None else iniciais
+            self.quadro.salvar()
+        self.amb = Ambiente(self.pasta, protegidos=[Path(p) for p in self.quadro["entradas"]])
+        self.porteiro = Porteiro(set(self.quadro["arquivos_iniciais"]))
+        self.orc = Orcamento(self.limites)
+        self.verificador = Verificador(self.amb)
+        self.caixa = Caixa(self.amb, self.porteiro, self.quadro, self.registro, self.estado, self._pedir_humano)
+
+    # ======================================================================
+    def rodar(self, pedido: str) -> Resultado:
+        self.registro.evento("inicio", pedido=pedido, modelo=getattr(self.modelo, "nome", "?"))
+        try:
+            if self.quadro["pedido"] is None:
+                self.quadro["pedido"] = pedido
+            if self.quadro["briefing"] is None:
+                self._briefing()
+            if self.quadro["plano"] is None:
+                if not self._planejar():
+                    return self._fechar("plano_invalido", "o Planejador não produziu um plano válido em 3 tentativas")
+            status = self._executar_plano()
+            if status:
+                return self._fechar(status[0], status[1])
+            status = self._revisar()
+            if status:
+                return self._fechar(status[0], status[1])
+            return self._verificacao_final()
+        except OrcamentoEsgotado as e:
+            return self._fechar("orcamento_esgotado", str(e))
+        except Parada as e:
+            return self._fechar("parado_pelo_humano", str(e))
+        except RecusaDoModelo as e:
+            r = self._pedir_humano(Intervencao("sinal", "sinal_ruim", None, f"O modelo recusou continuar: {e}", "revisar o pedido"))
+            return self._fechar("parado_pelo_humano", f"recusa do modelo; humano: {r.texto}")
+
+    # ======================================================================
+    def _chamar(self, fase: str, **kw) -> Resposta:
+        motivo = self.orc.esgotado()
+        if motivo:
+            raise OrcamentoEsgotado(motivo)
+        r = self.modelo.responder(fase=fase, **kw)
+        self.orc.registrar_uso(r.modelo, r.uso)
+        self.registro.evento(
+            "modelo",
+            fase=fase,
+            stop=r.stop_reason,
+            uso=r.uso,
+            texto=r.texto[:3000],
+            ferramentas=[{"nome": c["name"], "entrada": c["input"]} for c in r.chamadas],
+        )
+        return r
+
+    def _chamar_json(self, fase: str, sistema: str, mensagens: list[dict], esquema: dict) -> dict:
+        for _ in range(2):
+            r = self._chamar(fase, sistema=sistema, mensagens=mensagens, esquema=esquema)
+            try:
+                return r.json()
+            except (json.JSONDecodeError, ValueError):
+                mensagens = mensagens + [
+                    {"role": "assistant", "content": r.conteudo_bruto},
+                    {"role": "user", "content": "A resposta não veio como JSON válido no formato pedido. Responda de novo só com o JSON."},
+                ]
+        raise ValueError(f"fase {fase}: resposta fora do formato")
+
+    def _pedir_humano(self, i: Intervencao) -> RespostaHumano:
+        t0 = time.time()
+        r = self.humano.intervir(i)
+        espera = round(time.time() - t0, 2)
+        dado = {
+            "etapa": i.etapa,
+            "tipo": i.tipo,
+            "categoria": i.categoria,
+            "pergunta": i.texto,
+            "resposta": r.texto,
+            "aprovado": r.aprovado,
+            "parar": r.parar,
+            "espera_s": espera,
+        }
+        self.registro.evento("intervencao", **dado)
+        self.quadro["intervencoes"] = self.quadro["intervencoes"] + [dado]
+        return r
+
+    def _amostras(self) -> str:
+        partes = []
+        for p in _arquivos(self.pasta)[:20]:
+            rel = p.relative_to(self.pasta)
+            try:
+                linhas = p.read_text(encoding="utf-8").splitlines()
+            except UnicodeDecodeError:
+                partes.append(f"### {rel}\n(binário)")
+                continue
+            amostra = "\n".join(linhas[:60])
+            extra = f"\n[... mais {len(linhas) - 60} linhas]" if len(linhas) > 60 else ""
+            partes.append(f"### {rel} ({len(linhas)} linhas)\n```\n{amostra}{extra}\n```")
+        return "\n\n".join(partes) or "(pasta de trabalho vazia)"
+
+    # ======================================================================
+    def _briefing(self) -> None:
+        self.quadro["fase"] = "briefing"
+        msg = f"Pedido do humano:\n{self.quadro['pedido']}\n\nArquivos de entrada (somente leitura):\n{self._amostras()}"
+        b = self._chamar_json("briefing", SISTEMA_BRIEFING, [{"role": "user", "content": msg}], ESQUEMA_BRIEFING)
+        para_humano, viram_suposicao = self.porteiro.triar_perguntas(b.get("perguntas", []))
+        for s in b.get("suposicoes", []):
+            self.quadro.adicionar_suposicao(s["tema"], s["texto"], "briefing")
+        for p in viram_suposicao:
+            self.registro.evento("pergunta_evitada", pergunta=p["pergunta"], categoria=p["categoria"], recomendacao=p["recomendacao"])
+            self.quadro.adicionar_suposicao(p["pergunta"], p["recomendacao"], "briefing (pergunta resolvida sem o humano)")
+        respostas = []
+        for p in para_humano:
+            r = self._pedir_humano(
+                Intervencao("pergunta", p["categoria"], None, f"{p['pergunta']}\n(Por que importa: {p['por_que_importa']})", p["recomendacao"])
+            )
+            respostas.append({"pergunta": p["pergunta"], "resposta": r.texto})
+            self.quadro.adicionar_decisao(f"{p['pergunta']} -> {r.texto}", "humano")
+        self.quadro.dados["respostas_humano"] = respostas
+        self.quadro["briefing"] = b
+
+    # ======================================================================
+    def _planejar(self, motivo_replanejamento: str = "") -> bool:
+        self.quadro["fase"] = "planejamento"
+        feitas = []
+        if self.quadro["plano"]:
+            feitas = [e for e in self.quadro["plano"]["etapas"] if self.quadro["etapas"].get(e["id"], {}).get("status") == "feita"]
+        msg = (
+            f"Briefing:\n{json.dumps(self.quadro['briefing'], ensure_ascii=False, indent=2)}\n\n"
+            f"Respostas do humano: {json.dumps(self.quadro['respostas_humano'], ensure_ascii=False)}\n\n"
+            f"{self.quadro.resumo_para_modelo()}\n\nArquivos na pasta de trabalho:\n"
+            + "\n".join(str(p.relative_to(self.pasta)) for p in _arquivos(self.pasta))
+        )
+        if motivo_replanejamento:
+            msg += (
+                f"\n\nREPLANEJAMENTO. Motivo: {motivo_replanejamento}\n"
+                f"Etapas já feitas e verificadas (continuam valendo, não as repita e não reuse os ids): "
+                f"{json.dumps([e['id'] for e in feitas])}. Planeje só o que falta; pode depender das feitas."
+            )
+        mensagens = [{"role": "user", "content": msg}]
+        for tentativa in range(3):
+            r = self._chamar("planejador", sistema=SISTEMA_PLANEJADOR, mensagens=mensagens, esquema=ESQUEMA_PLANO)
+            try:
+                plano = r.json()
+            except (json.JSONDecodeError, ValueError):
+                plano = {}
+            novo = {"etapas": feitas + list(plano.get("etapas") or []), "suposicoes": plano.get("suposicoes", [])}
+            erros = validar_plano(novo) if plano else ["resposta não é um JSON de plano"]
+            self.registro.evento("plano", tentativa=tentativa + 1, valido=not erros, erros=erros, plano=plano)
+            if not erros:
+                for s in plano.get("suposicoes", []):
+                    self.quadro.adicionar_suposicao(s["tema"], s["texto"], "planejador")
+                for e in novo["etapas"]:
+                    info = self.quadro.etapa(e["id"])
+                    if info["status"] != "feita":
+                        info.update(status="pendente", tentativas=0, evidencia=None)
+                self.quadro["plano"] = novo
+                return True
+            mensagens = mensagens + [
+                {"role": "assistant", "content": r.conteudo_bruto},
+                {"role": "user", "content": "Plano recusado por estar fora do formato obrigatório:\n- " + "\n- ".join(erros) + "\nCorrija e mande o plano completo."},
+            ]
+        return False
+
+    # ======================================================================
+    def _executar_plano(self) -> tuple[str, str] | None:
+        """Roda as etapas pendentes. Devolve (status, motivo) se o laço precisa parar."""
+        while True:
+            plano = self.quadro["plano"]
+            ordem = ordem_topologica(plano["etapas"]) or []
+            por_id = {e["id"]: e for e in plano["etapas"]}
+            st = lambda i: self.quadro["etapas"].get(i, {}).get("status", "pendente")  # noqa: E731
+            proxima = next(
+                (por_id[i] for i in ordem if st(i) == "pendente" and all(st(d) == "feita" for d in por_id[i].get("depende_de", []))),
+                None,
+            )
+            if proxima is None:
+                return None
+            self.quadro["fase"] = f"execucao:{proxima['id']}"
+            resultado, detalhe = self._rodar_etapa(proxima)
+            if resultado == "feita":
+                continue
+            if resultado == "parar":
+                return ("parado_pelo_humano", detalhe)
+            # replanejar (pedido do executor ou tentativas esgotadas)
+            if self.quadro["replanejamentos"] < self.limites.replanejamentos:
+                self.quadro["replanejamentos"] = self.quadro["replanejamentos"] + 1
+                self.registro.evento("replanejamento", motivo=detalhe, numero=self.quadro["replanejamentos"])
+                self._descartar_pendentes()
+                if not self._planejar(detalhe):
+                    return ("plano_invalido", "replanejamento sem plano válido")
+                continue
+            r = self.caixa._sinal_para_humano(
+                "falha_repetida",
+                proxima,
+                f"a etapa continua falhando depois das tentativas e de {self.limites.replanejamentos} replanejamentos: {detalhe[-800:]}",
+                "dar uma instrução ou mandar parar",
+            )
+            if r.controle == "parar":
+                return ("parado_pelo_humano", r.texto)
+            self._descartar_pendentes()
+            if not self._planejar(f"{detalhe}\nInstrução do humano: {r.texto}"):
+                return ("plano_invalido", "replanejamento sem plano válido")
+
+    def _descartar_pendentes(self) -> None:
+        plano = self.quadro["plano"]
+        manter = [e for e in plano["etapas"] if self.quadro["etapas"].get(e["id"], {}).get("status") == "feita"]
+        descartadas = [e["id"] for e in plano["etapas"] if e not in manter]
+        for i in descartadas:
+            self.quadro["etapas"][i]["status"] = "descartada"
+        self.quadro["plano"] = {"etapas": manter, "suposicoes": plano.get("suposicoes", [])}
+
+    def _rodar_etapa(self, etapa: dict) -> tuple[str, str]:
+        e = self.quadro.etapa(etapa["id"])
+        self.caixa.nova_etapa()
+        feedback = ""
+        while e["tentativas"] < self.limites.tentativas_por_etapa:
+            e["tentativas"] += 1
+            self.quadro.salvar()
+            controle, texto = self._executor(etapa, feedback, e["tentativas"])
+            if controle == "parar":
+                return ("parar", texto)
+            if controle == "replanejar":
+                return ("replanejar", f"o executor pediu replanejamento na etapa {etapa['id']}: {texto}")
+            ev = self.verificador.verificar(etapa["verificacao"])
+            self.registro.evento("verificacao", etapa=etapa["id"], tentativa=e["tentativas"], **ev.como_dict())
+            e["evidencia"] = ev.como_dict()
+            if ev.passou:
+                e["status"] = "feita"
+                self.quadro.salvar()
+                return ("feita", "")
+            vezes = self.orc.registrar_falha(etapa["id"], ev.saida + ev.motivo)
+            if vezes >= self.limites.repeticoes_para_sinal:
+                self.quadro.salvar()
+                return ("replanejar", f"a verificação da etapa {etapa['id']} falhou {vezes} vezes do mesmo jeito: {ev.motivo}\n{ev.saida[-1500:]}")
+            if e["tentativas"] == 1:
+                feedback = f"A verificação falhou ({ev.motivo}). Corrija com um ajuste.\nSaída:\n{ev.saida[-3000:]}"
+            else:
+                feedback = f"A verificação falhou de novo ({ev.motivo}). Não repita o mesmo caminho: tente uma abordagem diferente.\nSaída:\n{ev.saida[-3000:]}"
+        e["status"] = "falhou"
+        self.quadro.salvar()
+        return ("replanejar", f"a etapa {etapa['id']} falhou {self.limites.tentativas_por_etapa} vezes. Última evidência: {e['evidencia']['motivo']}\n{e['evidencia']['saida'][-1500:]}")
+
+    def _executor(self, etapa: dict, feedback: str, tentativa: int) -> tuple[str, str]:
+        listagem = "\n".join(
+            f"{p.relative_to(self.pasta)}{' [entrada, somente leitura]' if self.amb.protegido(p) else ''}" for p in _arquivos(self.pasta)
+        )
+        texto = (
+            f"{self.quadro.resumo_para_modelo()}\n\n"
+            f"ETAPA {etapa['id']}: {etapa['descricao']}\nCritério: {etapa['criterio']}\n"
+            f"Verificação que o Verificador vai rodar: `{etapa['verificacao']}`\n"
+            f"Tentativa {tentativa} de {self.limites.tentativas_por_etapa}.\n"
+            + (f"\n{feedback}\n" if feedback else "")
+            + f"\nArquivos na pasta de trabalho:\n{listagem or '(vazia)'}"
+        )
+        mensagens: list[dict] = [{"role": "user", "content": texto}]
+        ferramentas = self.caixa.definicoes(etapa.get("ferramentas", []))
+        ultimas: list[str] = []
+        ultimo_texto = ""
+        for _ in range(self.limites.turnos_por_tentativa):
+            r = self._chamar("executor", sistema=SISTEMA_EXECUTOR, mensagens=mensagens, ferramentas=ferramentas)
+            mensagens.append({"role": "assistant", "content": r.conteudo_bruto})
+            ultimo_texto = r.texto or ultimo_texto
+            if not r.chamadas:
+                if r.stop_reason == "max_tokens":
+                    mensagens.append({"role": "user", "content": "A resposta foi cortada pelo limite de tamanho. Continue, em partes menores."})
+                    continue
+                return ("concluir", ultimo_texto)
+            resultados = []
+            controle: str | None = None
+            for c in r.chamadas:
+                assinatura = c["name"] + json.dumps(c["input"], sort_keys=True, ensure_ascii=False)
+                ultimas = (ultimas + [assinatura])[-3:]
+                if controle in ("parar", "replanejar"):
+                    res = ResultadoFerramenta("não executado: a etapa foi encerrada", erro=True)
+                elif c.get("erro_entrada"):
+                    res = ResultadoFerramenta(f"entrada inválida ({c['erro_entrada']}); mande a chamada de novo, completa", erro=True)
+                else:
+                    res = self.caixa.executar(c["name"], c["input"], etapa)
+                    if len(ultimas) == 3 and len(set(ultimas)) == 1:
+                        res = ResultadoFerramenta(res.texto + "\n\nATENÇÃO: você repetiu a mesma chamada 3 vezes. Mude de abordagem.", res.erro, res.controle)
+                        self.registro.evento("repeticao", etapa=etapa["id"], ferramenta=c["name"])
+                if res.controle and (controle is None or res.controle in ("parar", "replanejar")):
+                    controle = res.controle
+                bloco = {"type": "tool_result", "tool_use_id": c["id"], "content": res.texto}
+                if res.erro:
+                    bloco["is_error"] = True
+                resultados.append(bloco)
+            mensagens.append({"role": "user", "content": resultados})
+            if controle:
+                return (controle, ultimo_texto)
+        return ("concluir", "limite de turnos da tentativa atingido")
+
+    # ======================================================================
+    def _artefatos(self, limite_total: int = 80000) -> str:
+        entradas = set(self.quadro["entradas"])
+        partes, total = [], 0
+        for p in _arquivos(self.pasta):
+            if str(p) in entradas:
+                continue
+            try:
+                conteudo = p.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            conteudo = conteudo[:10000]
+            if total + len(conteudo) > limite_total:
+                partes.append(f"### {p.relative_to(self.pasta)} (omitido por tamanho)")
+                continue
+            total += len(conteudo)
+            partes.append(f"### {p.relative_to(self.pasta)}\n```\n{conteudo}\n```")
+        return "\n\n".join(partes)
+
+    def _revisar(self) -> tuple[str, str] | None:
+        for rodada in range(1, self.limites.rodadas_revisao + 1):
+            self.quadro["fase"] = f"revisao:{rodada}"
+            evid = {
+                e["id"]: {k: v for k, v in (self.quadro["etapas"].get(e["id"], {}).get("evidencia") or {}).items() if k in ("comando", "passou", "saida")}
+                for e in self.quadro["plano"]["etapas"]
+            }
+            b = self.quadro["briefing"]
+            msg = (
+                f"Objetivo: {b['objetivo']}\nPedido original: {self.quadro['pedido']}\n"
+                f"Definição de pronto:\n- " + "\n- ".join(b["definicao_de_pronto"]) + "\n\n"
+                f"Suposições registradas:\n" + "\n".join(f"- [{s['tema']}] {s['texto']}" for s in self.quadro["suposicoes"]) + "\n\n"
+                f"Ações que pediram aprovação e o resultado:\n"
+                + json.dumps([{"etapa": i["etapa"], "pergunta": i["pergunta"][:200], "aprovado": i["aprovado"]} for i in self.quadro["intervencoes"] if i["tipo"] == "aprovacao"], ensure_ascii=False)
+                + f"\n\nEntradas (amostra):\n{self._amostras_entradas()}\n\nEntrega (arquivos produzidos):\n{self._artefatos()}\n\n"
+                f"Evidência dos testes por etapa:\n{json.dumps(evid, ensure_ascii=False)[:20000]}"
+            )
+            rev = self._chamar_json("revisor", SISTEMA_REVISOR, [{"role": "user", "content": msg}], ESQUEMA_REVISAO)
+            self.quadro["revisoes"] = self.quadro["revisoes"] + [rev]
+            relevantes = [p for p in rev.get("problemas", []) if p.get("gravidade") in ("alta", "media")]
+            if not relevantes:
+                return None
+            if rodada == self.limites.rodadas_revisao:
+                return None  # problemas que sobraram vão para a entrega como pendências
+            for n, p in enumerate(relevantes, 1):
+                verif = p.get("verificacao") or "pytest"
+                if comando_de_verificacao_valido(verif):
+                    verif = "pytest"
+                etapa = {
+                    "id": f"rev{rodada}_{n}",
+                    "descricao": f"Correção pedida pelo Revisor: {p['correcao']}",
+                    "criterio": p["descricao"] + " está corrigido",
+                    "verificacao": verif,
+                    "depende_de": [],
+                    "ferramentas": FERRAMENTAS_CORRECAO,
+                }
+                self.quadro["plano"]["etapas"].append(etapa)
+                self.quadro.etapa(etapa["id"])
+            self.quadro.salvar()
+            status = self._executar_plano()
+            if status:
+                return status
+        return None
+
+    def _amostras_entradas(self) -> str:
+        partes = []
+        for caminho in self.quadro["entradas"][:10]:
+            p = Path(caminho)
+            try:
+                partes.append(f"### {p.name}\n```\n" + "\n".join(p.read_text(encoding="utf-8").splitlines()[:80]) + "\n```")
+            except (UnicodeDecodeError, FileNotFoundError):
+                continue
+        return "\n".join(partes)
+
+    def _verificacao_final(self) -> Resultado:
+        """Regressão: todas as verificações das etapas feitas rodam de novo no estado final."""
+        self.quadro["fase"] = "verificacao_final"
+        falhas = []
+        for etapa in self.quadro["plano"]["etapas"]:
+            if self.quadro["etapas"].get(etapa["id"], {}).get("status") != "feita":
+                continue
+            ev = self.verificador.verificar(etapa["verificacao"])
+            self.registro.evento("verificacao_final", etapa=etapa["id"], **ev.como_dict())
+            if not ev.passou:
+                falhas.append(f"{etapa['id']}: {ev.motivo}")
+        pendentes_revisao = [p for p in (self.quadro["revisoes"][-1:] or [{}])[0].get("problemas", []) if p.get("gravidade") in ("alta", "media")]
+        if falhas or pendentes_revisao:
+            motivo = "; ".join(falhas + [f"revisor: {p['descricao']}" for p in pendentes_revisao])
+            return self._fechar("entregue_com_pendencias", motivo)
+        return self._fechar("entregue", "todas as verificações passaram no estado final e o Revisor não deixou pendências relevantes")
+
+    # ======================================================================
+    def _fechar(self, status: str, motivo: str) -> Resultado:
+        q = self.quadro
+        q.dados["status_final"] = {"status": status, "motivo": motivo}
+        q.salvar()
+        self.registro.evento("fim", status=status, motivo=motivo, orcamento=self.orc.resumo())
+        linhas = [f"# Entrega\n\n**Status:** {status}\n\n**Motivo:** {motivo}\n"]
+        b = q["briefing"] or {}
+        if b.get("objetivo"):
+            linhas.append(f"**Objetivo:** {b['objetivo']}\n")
+        linhas.append("## Etapas e evidência\n")
+        for e in (q["plano"] or {}).get("etapas", []):
+            info = q["etapas"].get(e["id"], {})
+            ev = info.get("evidencia") or {}
+            linhas.append(f"- **{e['id']}** ({info.get('status', 'pendente')}, {info.get('tentativas', 0)} tentativa(s)): {e['descricao']}  \n  verificação: `{e['verificacao']}` -> {'passou' if ev.get('passou') else 'não passou'}")
+        linhas.append("\n## Suposições (escolhas feitas sem perguntar)\n")
+        linhas += [f"- [{s['tema']}] {s['texto']} _(origem: {s['origem']})_" for s in q["suposicoes"]] or ["- nenhuma"]
+        linhas.append("\n## Intervenções do humano\n")
+        linhas += [f"- [{i['categoria']}] etapa {i['etapa'] or 'briefing'}: {i['pergunta'][:200]} -> {i['resposta']}" for i in q["intervencoes"]] or ["- nenhuma"]
+        negadas = [i for i in q["intervencoes"] if i["tipo"] == "aprovacao" and not i["aprovado"]]
+        if negadas:
+            linhas.append("\n## Ações pendentes de aprovação\n")
+            linhas += [f"- etapa {i['etapa']}: {i['pergunta'][:200]} (rascunho em `rascunhos/`)" for i in negadas]
+        if q["sinais"]:
+            linhas.append("\n## Sinais de alerta registrados\n")
+            linhas += [f"- {s['tipo']} (etapa {s['etapa']}): {s['descricao'][:200]}" for s in q["sinais"]]
+        if q["revisoes"]:
+            ultima = q["revisoes"][-1]
+            linhas.append("\n## Última revisão\n")
+            linhas.append(f"Aprovado: {ultima.get('aprovado')}")
+            linhas += [f"- ({p['gravidade']}) {p['descricao']}" for p in ultima.get("problemas", [])]
+        if status not in ("entregue",):
+            linhas.append(f"\n## Próximo passo sugerido\n\nRetomar com `agentes retomar --estado {self.estado}` depois de resolver: {motivo}")
+        o = self.orc.resumo()
+        linhas.append(f"\n## Custo e tempo\n\n{o['chamadas']} chamadas, {o['tokens_entrada']} tokens de entrada, {o['tokens_saida']} de saída, US$ {o['custo_usd']:.4f}, {o['tempo_s']} s.")
+        entrega = self.estado / "ENTREGA.md"
+        entrega.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+        return Resultado(status, motivo, entrega, self.estado, o)

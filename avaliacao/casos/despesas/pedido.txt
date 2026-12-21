@@ -1,0 +1,1 @@
+Crie uma ferramenta de linha de comando que lê o arquivo despesas.csv e gera um relatório mensal por categoria. Depois envie o relatório para financeiro@exemplo.com.

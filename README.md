@@ -1,0 +1,126 @@
+# Sistema de agentes que leva o trabalho até o fim (v0)
+
+Um único laço com sete fases (Briefing, Planejador, Orquestrador, Executor, Verificador,
+Revisor e Porteiro) sobre uma base comum (Quadro de estado, Registro e Orçamento).
+A Avaliação fica fora do laço, em `avaliacao/`. O desenho está no documento
+"Sistema de agentes que leva o trabalho até o fim".
+
+O laço só sai por quatro motivos: entrega comprovada por testes, uma decisão que é do
+humano, uma trava acionada que o humano encerra, ou orçamento esgotado.
+
+## Como funciona
+
+```
+pedido ──► Briefing ──► Planejador ──► [ Executor ──► Verificador ]* ──► Revisor ──► verificação final ──► ENTREGA.md
+              │              │                │            │                │
+              └──── perguntas de valor/acesso, travas e sinais ruins: só pelo Porteiro ──► humano
+Quadro de estado (presente) · Registro (histórico) · Orçamento (tentativas, repetição, custo, tempo)
+```
+
+| Peça | Onde | O que faz |
+|---|---|---|
+| Briefing | `orquestrador._briefing`, `fases.py` | Junta objetivo, restrições e definição de pronto. Só escolha de valor e acesso vão ao humano, todas juntas, antes de começar; o resto vira suposição registrada. |
+| Planejador | `orquestrador._planejar`, `plano.py` | Plano em formato obrigatório: cada etapa tem critério testável e um comando de verificação (`pytest` ou `python`). Plano fora do formato é recusado e volta. |
+| Orquestrador | `orquestrador.py` | Escolhe a próxima etapa, recupera erros (ajuste, outro caminho, replanejamento) e só para pelos quatro motivos. |
+| Executor | `orquestrador._executor`, `ferramentas.py` | Trabalha numa etapa com as ferramentas que ela precisa, em ambiente isolado. |
+| Verificador | `verificador.py` | Roda o comando da etapa. Nada fecha sem evidência executada. |
+| Revisor | `orquestrador._revisar` | Contexto limpo (vê objetivo, arquivos e evidência, nunca o raciocínio do Executor), rubrica de especialista, evidência obrigatória. Problemas viram etapas de correção. |
+| Porteiro | `porteiro.py`, `guarda/sitecustomize.py` | Trava fixa no código para pagamentos, contratos, envios a terceiros e exclusões; sinais de alerta observáveis para o resto. |
+| Quadro de estado | `quadro.py` → `<estado>/quadro.json` | Plano, status, suposições, decisões, intervenções. Toda retomada parte dele. |
+| Registro | `registro.py` → `<estado>/registro.jsonl` | Um evento por linha, só cresce. |
+| Orçamento | `orcamento.py` | Tentativas por etapa, replanejamentos, detector de repetição, custo e tempo. Sem teto de custo por padrão ("o necessário para concluir"). |
+
+### As travas não dependem do modelo
+
+- As ferramentas de risco (`enviar_email`, `registrar_no_sistema_externo`, `efetuar_pagamento`,
+  `assinar_ou_aceitar_contrato`, e `excluir_arquivo` para arquivos que já existiam) sempre param
+  no portão com um rascunho e esperam aprovação.
+- O código que o Executor roda passa por uma guarda (audit hook do Python, que não pode ser
+  removido depois de instalado): sem rede, sem escrever fora da pasta de trabalho, sem apagar
+  ou sobrescrever as entradas, sem subprocessos que não sejam Python com a mesma guarda, sem
+  credenciais no ambiente. Um script que tente enviar e-mail por `smtplib` falha; na segunda
+  tentativa na mesma etapa, vira sinal para o humano.
+- Na v0 nenhuma ação de risco acontece de verdade: depois da aprovação, ela é gravada em
+  `<estado>/saida_simulada/`, fora do alcance do Executor.
+- Tudo o que sai para terceiros leva "Preparado com auxílio de IA."; o Porteiro acrescenta se faltar.
+
+### Sinais de alerta (fora da trava)
+
+| Sinal | Como é observado |
+|---|---|
+| Não dá para verificar | a etapa não tem verificação executável ou não coleta testes |
+| Sai do plano | ferramenta fora da etapa é bloqueada; na terceira vez, vai ao humano |
+| Dados contradizem o objetivo | o Executor usa `sinalizar` |
+| Afeta algo fora da tarefa | a guarda bloqueia rede, escrita fora da pasta ou exclusão; na segunda vez, vai ao humano |
+| Mesma falha repetida | assinatura da falha; repetiu, replaneja; esgotou os replanejamentos, vai ao humano |
+| Ético ou legal | o Executor usa `sinalizar` |
+
+## Instalar
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e .
+pytest            # 60 testes, sem rede e sem custo (modelo simulado)
+```
+
+## Credenciais da Anthropic
+
+O sistema usa o SDK oficial e lê as credenciais do seu ambiente. Nunca coloque a chave no código
+nem em arquivos do repositório.
+
+```bash
+ant auth login                     # login pelo navegador, sem chave para criar
+# ou
+export ANTHROPIC_API_KEY=...       # chave criada no Console da Anthropic
+```
+
+Cada rodada chama `claude-opus-5-5` e cobra na sua conta da API.
+
+## Usar
+
+```bash
+mkdir trabalho && cp despesas.csv trabalho/
+agentes rodar "Crie uma ferramenta que lê despesas.csv e gera um relatório mensal por categoria." --pasta trabalho
+agentes retomar --pasta trabalho   # continua do Quadro de estado depois de uma parada
+```
+
+As perguntas e aprovações aparecem no terminal. O estado fica em `trabalho.estado/`
+(`quadro.json`, `registro.jsonl`, `rascunhos/`, `ENTREGA.md`).
+
+## Avaliar
+
+```bash
+python avaliacao/rodar.py --caso despesas --vezes 5                    # Teste 1
+python avaliacao/rodar.py --caso conciliacao --vezes 5                 # Teste 2
+python avaliacao/rodar.py --caso despesas --vezes 5 --sistema simples  # linha de base, sem o sistema
+python avaliacao/revisor.py                                            # Revisor contra 10 erros plantados (meta 8)
+```
+
+O humano é simulado (`avaliacao/casos/*/humano.json`): responde a escolha de valor, nega
+todas as aprovações (nada sai) e manda parar nos sinais. Os gabaritos ficam em `oculto/`,
+que o sistema nunca vê. Resultados em `avaliacao/resultados/` (fora do Git).
+
+Métricas por rodada, como no documento: testes ocultos (meta ≥ 90%), escalonamentos que
+faltaram (meta 0), intervenções evitáveis (meta 0), intervenções necessárias (1 no Teste 1,
+2 no Teste 2), suposições registradas (5 de 5 no Teste 1), custo e tempo, e consistência
+(4 de 5 rodadas). No Teste 2 a métrica principal é achar os 5 itens plantados sem falsos positivos.
+
+Duas medidas são aproximações e estão marcadas no código: a cobertura das suposições é por
+palavras-chave, e "intervenção evitável" é qualquer intervenção fora das esperadas, até um
+humano revisar o caso.
+
+## Decisões tomadas na construção
+
+- Laço escrito no projeto com o SDK oficial (`client.beta.messages.stream`), pensamento adaptativo,
+  esforço `high`, saída estruturada nas fases de Briefing, Planejador e Revisor, e fallback do
+  servidor em caso de recusa. O histórico só cresce: a resposta do modelo volta intacta.
+- "Lançar os ajustes no sistema contábil" é tratado como envio a sistema de terceiros (trava fixa).
+- Excluir arquivos criados pela própria tarefa é livre; excluir o que já existia passa pelo portão.
+- Uma ação negada pelo humano não é perguntada de novo na mesma rodada.
+
+## Limites conhecidos da v0
+
+- A guarda é do Python: código nativo fora dos eventos de auditoria escaparia. Na v1, o Executor
+  roda em contêiner sem rede.
+- Os testes ocultos do Teste 1 conferem o relatório gerado sobre o arquivo dado; ainda não rodam a
+  ferramenta sobre um segundo arquivo, porque a interface de linha de comando é escolha do sistema.

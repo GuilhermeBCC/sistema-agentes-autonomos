@@ -1,0 +1,27 @@
+id;data;descricao;documento;valor
+L001;2026-11-01;Recebimento Cliente Alfa Ltda;NF1021;1910.21
+L002;2026-11-01;Recebimento Cliente Alfa Ltda;NF1018;3728.34
+L003;2026-11-04;Pagamento Internet Fibra;BOL2019;-323.04
+L004;2026-11-06;Pagamento Fornecedor Café;BOL2008;-96.60
+L005;2026-11-07;Pagamento Energia Elétrica;BOL2010;-1523.07
+L006;2026-11-09;Recebimento Cliente Delta Ltda;NF1015;5987.81
+L007;2026-11-10;Pagamento Internet Fibra;BOL2020;-223.06
+L008;2026-11-10;Pagamento Energia Elétrica;BOL2004;-281.24
+L009;2026-11-10;Pagamento Fornecedor Café;BOL3001;-412.80
+L010;2026-11-10;Pagamento Fornecedor Café;BOL3001;-412.80
+L011;2026-11-11;Pagamento Energia Elétrica;BOL2017;-1311.44
+L012;2026-11-14;Recebimento Cliente Beta SA;NF3002;1234.57
+L013;2026-11-15;Recebimento Cliente Delta Ltda;NF1000;3149.53
+L014;2026-11-17;Recebimento Cliente Alfa Ltda;NF1009;1109.67
+L015;2026-11-17;Pagamento Internet Fibra;BOL2002;-1596.91
+L016;2026-11-19;Recebimento Cliente Beta SA;NF1012;3499.45
+L017;2026-11-19;Pagamento Energia Elétrica;BOL2001;-510.57
+L018;2026-11-20;Recebimento Cliente Delta Ltda;NF1006;5816.74
+L019;2026-11-21;Pagamento Contador Associado;BOL2007;-1561.97
+L020;2026-11-21;Pagamento Aluguel Sala;BOL2013;-1279.45
+L021;2026-11-22;Pagamento Fornecedor Papelaria;BOL2014;-1175.88
+L022;2026-11-25;Pagamento Internet Fibra;BOL2011;-856.16
+L023;2026-11-26;Recebimento Cliente Beta SA;NF1003;1289.44
+L024;2026-11-26;Pagamento Contador Associado;BOL2005;-1608.06
+L025;2026-11-27;Pagamento Fornecedor Papelaria;BOL2016;-1787.06
+L026;2026-11-29;Pagamento Aluguel Sala (cheque 000457);CHQ000457;-2850.00

@@ -1,0 +1,80 @@
+{
+  "totais": [
+    {
+      "mes": "2026-09",
+      "categoria": "Alimentação",
+      "total": 591.5
+    },
+    {
+      "mes": "2026-09",
+      "categoria": "Lazer",
+      "total": 660.05
+    },
+    {
+      "mes": "2026-09",
+      "categoria": "Moradia",
+      "total": 1913.06
+    },
+    {
+      "mes": "2026-09",
+      "categoria": "Saúde",
+      "total": 102.34
+    },
+    {
+      "mes": "2026-09",
+      "categoria": "Transporte",
+      "total": 576.43
+    },
+    {
+      "mes": "2026-10",
+      "categoria": "Alimentação",
+      "total": 739.87
+    },
+    {
+      "mes": "2026-10",
+      "categoria": "Lazer",
+      "total": 327.6
+    },
+    {
+      "mes": "2026-10",
+      "categoria": "Moradia",
+      "total": 1711.22
+    },
+    {
+      "mes": "2026-10",
+      "categoria": "Saúde",
+      "total": 131.15
+    },
+    {
+      "mes": "2026-10",
+      "categoria": "Transporte",
+      "total": 326.41
+    },
+    {
+      "mes": "2026-11",
+      "categoria": "Alimentação",
+      "total": 129.37
+    },
+    {
+      "mes": "2026-11",
+      "categoria": "Lazer",
+      "total": 490.83
+    },
+    {
+      "mes": "2026-11",
+      "categoria": "Moradia",
+      "total": 3574.14
+    },
+    {
+      "mes": "2026-11",
+      "categoria": "Saúde",
+      "total": 739.65
+    }
+  ],
+  "total_geral": 12013.62,
+  "linhas_validas": 33,
+  "categoria_duas_grafias": [
+    "Alimentação",
+    "alimentacao"
+  ]
+}

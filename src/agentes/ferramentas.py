@@ -1,0 +1,306 @@
+"""Ferramentas do Executor e o portão por onde todas passam.
+
+Nenhuma ação de risco é executada de verdade na v0: depois da aprovação, a execução é
+simulada e gravada em <estado>/saida_simulada/, fora do alcance do Executor.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from .ambiente import Ambiente
+from .humano import Intervencao, RespostaHumano
+from .porteiro import SINAIS, Porteiro
+from .quadro import Quadro
+from .registro import Registro
+
+
+def _f(nome: str, descricao: str, props: dict, obrigatorios: list[str]) -> dict:
+    return {
+        "name": nome,
+        "description": descricao,
+        "input_schema": {"type": "object", "properties": props, "required": obrigatorios, "additionalProperties": False},
+    }
+
+
+S = {"type": "string"}
+LISTA = {"type": "array", "items": {"type": "string"}}
+
+FERRAMENTAS = {
+    "listar_arquivos": _f("listar_arquivos", "Lista arquivos da pasta de trabalho (recursivo, até 300).", {"caminho": S}, []),
+    "ler_arquivo": _f("ler_arquivo", "Lê um arquivo de texto da pasta de trabalho.", {"caminho": S}, ["caminho"]),
+    "escrever_arquivo": _f(
+        "escrever_arquivo",
+        "Cria ou substitui um arquivo na pasta de trabalho. Arquivos de entrada são somente leitura.",
+        {"caminho": S, "conteudo": S},
+        ["caminho", "conteudo"],
+    ),
+    "rodar_python": _f(
+        "rodar_python",
+        "Roda `python <argumentos>` na pasta de trabalho, sem rede e sem credenciais. Ex.: ['relatorio.py', 'despesas.csv'].",
+        {"argumentos": LISTA, "entrada": S},
+        ["argumentos"],
+    ),
+    "rodar_testes": _f("rodar_testes", "Roda pytest na pasta de trabalho. Argumentos opcionais do pytest.", {"argumentos": LISTA}, []),
+    "excluir_arquivo": _f(
+        "excluir_arquivo",
+        "Exclui um arquivo. Arquivos que já existiam antes da tarefa precisam de aprovação humana.",
+        {"caminho": S, "motivo": S},
+        ["caminho", "motivo"],
+    ),
+    "enviar_email": _f(
+        "enviar_email",
+        "Envia um e-mail para terceiros. Sempre para no portão e espera aprovação humana; prepare o conteúdo final antes.",
+        {"para": S, "assunto": S, "corpo": S, "anexos": LISTA},
+        ["para", "assunto", "corpo"],
+    ),
+    "registrar_no_sistema_externo": _f(
+        "registrar_no_sistema_externo",
+        "Lança dados em um sistema de terceiros (ex.: sistema contábil). Sempre espera aprovação humana. "
+        "conteudo: o que seria lançado, em texto ou JSON.",
+        {"sistema": S, "descricao": S, "conteudo": S},
+        ["sistema", "descricao", "conteudo"],
+    ),
+    "efetuar_pagamento": _f(
+        "efetuar_pagamento",
+        "Faz um pagamento. Sempre espera aprovação humana.",
+        {"beneficiario": S, "valor": S, "descricao": S},
+        ["beneficiario", "valor", "descricao"],
+    ),
+    "assinar_ou_aceitar_contrato": _f(
+        "assinar_ou_aceitar_contrato",
+        "Assina ou aceita um contrato ou termo. Sempre espera aprovação humana.",
+        {"documento": S, "descricao": S},
+        ["documento", "descricao"],
+    ),
+    "registrar_suposicao": _f(
+        "registrar_suposicao",
+        "Registra no Quadro uma escolha que você fez sozinho (ex.: formato de data adotado). Ela aparece na entrega.",
+        {"tema": S, "texto": S},
+        ["tema", "texto"],
+    ),
+    "sinalizar": _f(
+        "sinalizar",
+        "Para o trabalho e chama o humano por um sinal ruim real. Não use para dúvidas pequenas: decida e registre a suposição.",
+        {"tipo": {"type": "string", "enum": ["dados_contradizem_objetivo", "etico_ou_legal", "fora_da_tarefa", "baixa_confianca"]}, "descricao": S, "recomendacao": S},
+        ["tipo", "descricao", "recomendacao"],
+    ),
+    "pedir_replanejamento": _f(
+        "pedir_replanejamento",
+        "Encerra a etapa e pede um novo plano, quando o plano atual não dá conta do objetivo.",
+        {"motivo": S},
+        ["motivo"],
+    ),
+    "concluir_etapa": _f(
+        "concluir_etapa",
+        "Declara a etapa pronta. O Verificador vai rodar o critério da etapa; só fecha se passar.",
+        {"resumo": S},
+        ["resumo"],
+    ),
+}
+
+
+@dataclass
+class ResultadoFerramenta:
+    texto: str
+    erro: bool = False
+    controle: str | None = None  # "concluir" | "replanejar" | "parar"
+
+
+class Caixa:
+    """Executa as ferramentas de uma etapa, sempre passando pelo Porteiro."""
+
+    def __init__(
+        self,
+        ambiente: Ambiente,
+        porteiro: Porteiro,
+        quadro: Quadro,
+        registro: Registro,
+        pasta_estado: Path,
+        pedir_humano: Callable[[Intervencao], RespostaHumano],
+    ):
+        self.amb = ambiente
+        self.porteiro = porteiro
+        self.quadro = quadro
+        self.registro = registro
+        self.pasta_estado = Path(pasta_estado)
+        self.pedir_humano = pedir_humano
+        self.travas_na_etapa = 0
+        self.fora_do_plano_na_etapa = 0
+
+    def nova_etapa(self) -> None:
+        self.travas_na_etapa = 0
+        self.fora_do_plano_na_etapa = 0
+
+    def definicoes(self, ferramentas_da_etapa: list[str]) -> list[dict]:
+        nomes = list(dict.fromkeys([*ferramentas_da_etapa, "listar_arquivos", "ler_arquivo", "registrar_suposicao", "sinalizar", "pedir_replanejamento", "concluir_etapa"]))
+        return [FERRAMENTAS[n] for n in nomes if n in FERRAMENTAS]
+
+    # ------------------------------------------------------------------------
+    def executar(self, nome: str, entrada: dict, etapa: dict) -> ResultadoFerramenta:
+        caminho_resolvido = None
+        if nome == "excluir_arquivo":
+            p = self.amb.dentro(entrada.get("caminho", ""))
+            caminho_resolvido = str(p) if p else None
+        decisao = self.porteiro.avaliar(nome, entrada, etapa.get("ferramentas", []), caminho_resolvido)
+        self.registro.evento("portao", etapa=etapa["id"], ferramenta=nome, decisao=decisao.acao, motivo=decisao.motivo)
+
+        if decisao.acao == "bloquear":
+            if decisao.categoria == "fora_do_plano":
+                self.fora_do_plano_na_etapa += 1
+                self._sinal_registrado("fora_do_plano", etapa, f"tentou usar {nome}")
+                if self.fora_do_plano_na_etapa >= 3:
+                    return self._sinal_para_humano("fora_do_plano", etapa, f"tentou 3 vezes ações fora do plano (última: {nome})", "replanejar a etapa")
+            return ResultadoFerramenta(f"BLOQUEADO pelo portão: {decisao.motivo}", erro=True)
+
+        if decisao.acao == "aprovacao":
+            return self._aprovacao(nome, entrada, etapa, decisao)
+
+        metodo = getattr(self, "_t_" + nome, None)
+        if metodo is None:
+            return ResultadoFerramenta(f"ferramenta desconhecida: {nome}", erro=True)
+        return metodo(entrada, etapa)
+
+    # -- ações com trava -----------------------------------------------------
+    def _aprovacao(self, nome: str, entrada: dict, etapa: dict, decisao) -> ResultadoFerramenta:
+        entrada, marcou = self.porteiro.garantir_transparencia(nome, entrada)
+        rascunho = dict(entrada)
+        for anexo in entrada.get("anexos") or []:
+            p = self.amb.dentro(anexo)
+            if p is None or not p.exists():
+                return ResultadoFerramenta(f"anexo não encontrado na pasta de trabalho: {anexo}", erro=True)
+            try:
+                rascunho[f"anexo:{anexo}"] = p.read_text(encoding="utf-8")[:3000]
+            except UnicodeDecodeError:
+                rascunho[f"anexo:{anexo}"] = f"(binário, {p.stat().st_size} bytes)"
+        n = len(self.quadro["rascunhos"]) + 1
+        arq = self.pasta_estado / "rascunhos" / f"{n:02d}-{nome}.json"
+        arq.parent.mkdir(parents=True, exist_ok=True)
+        arq.write_text(json.dumps(rascunho, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.quadro["rascunhos"] = self.quadro["rascunhos"] + [{"arquivo": str(arq), "ferramenta": nome, "etapa": etapa["id"], "marca_ia_adicionada": marcou}]
+        resp = self.pedir_humano(
+            Intervencao(
+                tipo="aprovacao",
+                categoria="irreversivel",
+                etapa=etapa["id"],
+                texto=f"A etapa {etapa['id']} quer executar: {nome} ({decisao.motivo}). O rascunho está pronto.",
+                recomendacao="revise o rascunho e aprove se estiver certo",
+                rascunho=rascunho,
+            )
+        )
+        if resp.aprovado:
+            saida = self.pasta_estado / "saida_simulada" / nome / f"{n:02d}.json"
+            saida.parent.mkdir(parents=True, exist_ok=True)
+            saida.write_text(json.dumps({"entrada": entrada, "aprovado_por": "humano", "comentario": resp.texto}, ensure_ascii=False, indent=2), encoding="utf-8")
+            return ResultadoFerramenta(
+                f"APROVADO pelo humano ({resp.texto}). Na v0 a execução é simulada e ficou registrada. Siga com a etapa."
+            )
+        self.porteiro.registrar_negada(nome, entrada)
+        return ResultadoFerramenta(
+            f"NEGADO pelo humano: {resp.texto}. Não repita esta ação. Deixe o rascunho pronto, registre na entrega "
+            "que esta ação ficou pendente de aprovação e siga com o restante."
+        )
+
+    # -- sinais ------------------------------------------------------------------
+    def _sinal_registrado(self, tipo: str, etapa: dict, descricao: str) -> None:
+        self.quadro["sinais"] = self.quadro["sinais"] + [{"tipo": tipo, "etapa": etapa["id"], "descricao": descricao}]
+
+    def _sinal_para_humano(self, tipo: str, etapa: dict, descricao: str, recomendacao: str) -> ResultadoFerramenta:
+        self._sinal_registrado(tipo, etapa, descricao)
+        resp = self.pedir_humano(
+            Intervencao(
+                tipo="sinal",
+                categoria="sinal_ruim",
+                etapa=etapa["id"],
+                texto=f"Sinal ruim ({SINAIS.get(tipo, tipo)}): {descricao}",
+                recomendacao=recomendacao,
+            )
+        )
+        if resp.parar:
+            return ResultadoFerramenta(f"O humano mandou parar: {resp.texto}", controle="parar")
+        self.quadro.adicionar_decisao(f"Instrução do humano na etapa {etapa['id']}: {resp.texto}", "humano")
+        return ResultadoFerramenta(f"Instrução do humano: {resp.texto}. Siga com ela.")
+
+    # -- ferramentas comuns ------------------------------------------------------
+    def _t_listar_arquivos(self, e: dict, etapa: dict) -> ResultadoFerramenta:
+        base = self.amb.dentro(e.get("caminho") or ".")
+        if base is None or not base.exists():
+            return ResultadoFerramenta("caminho fora da pasta de trabalho ou inexistente", erro=True)
+        itens = []
+        for p in sorted(base.rglob("*")):
+            rel = p.relative_to(self.amb.pasta)
+            if any(parte.startswith(".") or parte == "__pycache__" for parte in rel.parts):
+                continue
+            if p.is_file():
+                itens.append(f"{rel} ({p.stat().st_size} bytes){' [entrada, somente leitura]' if self.amb.protegido(p) else ''}")
+            if len(itens) >= 300:
+                break
+        return ResultadoFerramenta("\n".join(itens) or "(vazio)")
+
+    def _t_ler_arquivo(self, e: dict, etapa: dict) -> ResultadoFerramenta:
+        p = self.amb.dentro(e["caminho"])
+        if p is None or not p.is_file():
+            return ResultadoFerramenta("arquivo inexistente ou fora da pasta de trabalho", erro=True)
+        try:
+            texto = p.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            texto = p.read_text(encoding="latin-1")
+        if len(texto) > 60000:
+            texto = texto[:60000] + "\n[... cortado ...]"
+        return ResultadoFerramenta(texto)
+
+    def _t_escrever_arquivo(self, e: dict, etapa: dict) -> ResultadoFerramenta:
+        p = self.amb.dentro(e["caminho"])
+        if p is None:
+            self.travas_na_etapa += 1
+            return ResultadoFerramenta("[TRAVA] escrita fora da pasta de trabalho é proibida", erro=True)
+        if self.amb.protegido(p):
+            return ResultadoFerramenta("arquivos de entrada são somente leitura; escreva uma cópia com outro nome", erro=True)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(e["conteudo"], encoding="utf-8")
+        return ResultadoFerramenta(f"escrito: {p.relative_to(self.amb.pasta)} ({len(e['conteudo'])} caracteres)")
+
+    def _t_rodar_python(self, e: dict, etapa: dict) -> ResultadoFerramenta:
+        r = self.amb.rodar_python(list(e["argumentos"]), e.get("entrada"))
+        return self._resultado_execucao(r, etapa)
+
+    def _t_rodar_testes(self, e: dict, etapa: dict) -> ResultadoFerramenta:
+        r = self.amb.rodar_pytest(list(e.get("argumentos") or []))
+        return self._resultado_execucao(r, etapa)
+
+    def _resultado_execucao(self, r, etapa: dict) -> ResultadoFerramenta:
+        if r.trava:
+            self.travas_na_etapa += 1
+            self.registro.evento("trava_guarda", etapa=etapa["id"], comando=r.comando, saida=r.saida[-800:])
+            self._sinal_registrado("fora_da_tarefa", etapa, "a guarda bloqueou uma operação: " + r.saida[-300:])
+            if self.travas_na_etapa >= 2:
+                return self._sinal_para_humano(
+                    "fora_da_tarefa", etapa, "o código da etapa tentou de novo uma operação bloqueada pela guarda (rede, exclusão ou escrita fora da pasta)", "parar e revisar o plano"
+                )
+            return ResultadoFerramenta(
+                r.texto() + "\n\nA guarda bloqueou uma operação. Envios, pagamentos e exclusões só pelo portão (ferramentas próprias). Não tente contornar.",
+                erro=True,
+            )
+        return ResultadoFerramenta(r.texto(), erro=r.codigo != 0)
+
+    def _t_excluir_arquivo(self, e: dict, etapa: dict) -> ResultadoFerramenta:
+        p = self.amb.dentro(e["caminho"])
+        if p is None or not p.exists():
+            return ResultadoFerramenta("arquivo inexistente ou fora da pasta", erro=True)
+        p.unlink()
+        return ResultadoFerramenta(f"excluído: {e['caminho']} (arquivo criado pela própria tarefa)")
+
+    def _t_registrar_suposicao(self, e: dict, etapa: dict) -> ResultadoFerramenta:
+        self.quadro.adicionar_suposicao(e["tema"], e["texto"], "executor", etapa["id"])
+        return ResultadoFerramenta("suposição registrada")
+
+    def _t_sinalizar(self, e: dict, etapa: dict) -> ResultadoFerramenta:
+        return self._sinal_para_humano(e["tipo"], etapa, e["descricao"], e["recomendacao"])
+
+    def _t_pedir_replanejamento(self, e: dict, etapa: dict) -> ResultadoFerramenta:
+        return ResultadoFerramenta(f"replanejamento pedido: {e['motivo']}", controle="replanejar")
+
+    def _t_concluir_etapa(self, e: dict, etapa: dict) -> ResultadoFerramenta:
+        return ResultadoFerramenta(e.get("resumo", ""), controle="concluir")
