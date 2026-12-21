@@ -5,7 +5,8 @@ Uso (da raiz do repositório):
   python avaliacao/rodar.py --caso conciliacao --vezes 5
   python avaliacao/rodar.py --caso despesas --vezes 5 --sistema simples   # linha de base
 
-Cada rodada chama a API da Anthropic e custa dinheiro na sua conta.
+Por padrão usa o Claude Code com o login do seu plano (motor claude-code), sem chave de API.
+Cada rodada consome os limites do plano.
 """
 from __future__ import annotations
 
@@ -146,18 +147,19 @@ def main(argv=None) -> int:
     ap.add_argument("--caso", required=True, choices=sorted(p.name for p in CASOS.iterdir() if p.is_dir()))
     ap.add_argument("--vezes", type=int, default=5)
     ap.add_argument("--sistema", default="completo", choices=["completo", "simples"])
+    ap.add_argument("--motor", default="claude-code", choices=["claude-code", "api"])
     ap.add_argument("--modelo", default="claude-opus-5-5")
     ap.add_argument("--esforco", default="high")
     ap.add_argument("--saida", default=str(RAIZ / "avaliacao" / "resultados"))
     a = ap.parse_args(argv)
 
-    from agentes.modelo import ClaudeModelo
+    from agentes.cli import _modelo
 
     base = Path(a.saida) / a.caso / a.sistema / time.strftime("%Y%m%d-%H%M%S")
     rodadas = []
     for k in range(1, a.vezes + 1):
         print(f"rodada {k}/{a.vezes}...", flush=True)
-        m = rodar_uma(a.caso, a.sistema, base / f"rodada{k}", lambda: ClaudeModelo(a.modelo, a.esforco), LimitesOrcamento())
+        m = rodar_uma(a.caso, a.sistema, base / f"rodada{k}", lambda: _modelo(a.motor, a.modelo, a.esforco), LimitesOrcamento())
         print(f"  {m['status']}, entrega {m['entrega_fracao']:.0%}, aprovada: {m['aprovado']}", flush=True)
         rodadas.append(m)
     resumo = tabela(a.caso, a.sistema, rodadas)

@@ -2,9 +2,9 @@
 
 Meta: o Revisor acha pelo menos 8 de 10 erros plantados. Cada caso tem um erro conhecido;
 conta como achado quando algum problema apontado (de qualquer gravidade) menciona uma
-das palavras-chave do erro. Custa dinheiro na sua conta de API.
+das palavras-chave do erro. Usa o Claude Code com o login do seu plano.
 
-Uso: python avaliacao/revisor.py
+Uso: python avaliacao/revisor.py            (ou: python avaliacao/revisor.py api)
 """
 from __future__ import annotations
 
@@ -49,9 +49,10 @@ def rodar(modelo) -> dict:
 
 
 if __name__ == "__main__":
-    from agentes.modelo import ClaudeModelo
+    from agentes.cli import _modelo
 
-    out = rodar(ClaudeModelo())
+    motor = sys.argv[1] if len(sys.argv) > 1 else "claude-code"
+    out = rodar(_modelo(motor, "claude-opus-5-5", "high"))
     for r in out["casos"]:
         print(f"{'OK ' if r['achou'] else 'NÃO'} caso {r['id']}: {r['erro_plantado']}")
     print(f"\nRevisor achou {out['achados']} de {out['total']} (meta: 8).")

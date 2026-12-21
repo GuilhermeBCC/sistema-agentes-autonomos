@@ -60,21 +60,23 @@ Quadro de estado (presente) · Registro (histórico) · Orçamento (tentativas, 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -e .
-pytest            # 60 testes, sem rede e sem custo (modelo simulado)
+pytest            # 65 testes, sem rede e sem custo (modelo simulado)
 ```
 
-## Credenciais da Anthropic
+## Com que o sistema fala com o Claude
 
-O sistema usa o SDK oficial e lê as credenciais do seu ambiente. Nunca coloque a chave no código
-nem em arquivos do repositório.
+Dois motores, com a mesma interface (`--motor`):
 
-```bash
-ant auth login                     # login pelo navegador, sem chave para criar
-# ou
-export ANTHROPIC_API_KEY=...       # chave criada no Console da Anthropic
-```
+- **claude-code (padrão):** usa o Claude Code em modo não interativo (`claude -p`) com o login do
+  seu plano. Não precisa de chave de API. As ferramentas embutidas do Claude Code ficam desligadas
+  (`--tools ""`): o modelo só propõe as chamadas num JSON, e quem executa é este laço, passando pelo
+  Porteiro e pela guarda. Requisito: Claude Code instalado e logado (rode `claude` uma vez e faça
+  `/login` com o seu plano). Consome os limites do plano; se o limite acabar no meio, a rodada para
+  com o estado salvo e continua com `agentes retomar`.
+- **api:** o SDK oficial da Anthropic, com chave de API (`ANTHROPIC_API_KEY` ou `ant auth login`).
 
-Cada rodada chama `claude-opus-5-5` e cobra na sua conta da API.
+O custo que aparece no Registro é o equivalente em preço de API, calculado pelos tokens. No motor
+claude-code ele serve para comparar rodadas; não é cobrança.
 
 ## Usar
 
@@ -111,9 +113,10 @@ humano revisar o caso.
 
 ## Decisões tomadas na construção
 
-- Laço escrito no projeto com o SDK oficial (`client.beta.messages.stream`), pensamento adaptativo,
-  esforço `high`, saída estruturada nas fases de Briefing, Planejador e Revisor, e fallback do
-  servidor em caso de recusa. O histórico só cresce: a resposta do modelo volta intacta.
+- O motor padrão é o Claude Code com o login do plano, porque o projeto não usa a API da Anthropic.
+  O motor da API continua disponível (SDK oficial, pensamento adaptativo, esforço `high`, saída
+  estruturada e fallback do servidor em caso de recusa).
+- O laço é sempre deste projeto: em nenhum motor o modelo executa ferramentas por conta própria.
 - "Lançar os ajustes no sistema contábil" é tratado como envio a sistema de terceiros (trava fixa).
 - Excluir arquivos criados pela própria tarefa é livre; excluir o que já existia passa pelo portão.
 - Uma ação negada pelo humano não é perguntada de novo na mesma rodada.

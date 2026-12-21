@@ -44,6 +44,10 @@ class Parada(Exception):
     """O humano mandou parar."""
 
 
+class ErroDoModelo(Exception):
+    """O modelo não respondeu (limite do plano, rede, login). O estado fica salvo para retomar."""
+
+
 @dataclass
 class Resultado:
     status: str  # entregue | entregue_com_pendencias | parado_pelo_humano | orcamento_esgotado | plano_invalido
@@ -116,6 +120,8 @@ class Orquestrador:
             return self._fechar("orcamento_esgotado", str(e))
         except Parada as e:
             return self._fechar("parado_pelo_humano", str(e))
+        except ErroDoModelo as e:
+            return self._fechar("erro_do_modelo", str(e))
         except RecusaDoModelo as e:
             r = self._pedir_humano(Intervencao("sinal", "sinal_ruim", None, f"O modelo recusou continuar: {e}", "revisar o pedido"))
             return self._fechar("parado_pelo_humano", f"recusa do modelo; humano: {r.texto}")
@@ -125,7 +131,12 @@ class Orquestrador:
         motivo = self.orc.esgotado()
         if motivo:
             raise OrcamentoEsgotado(motivo)
-        r = self.modelo.responder(fase=fase, **kw)
+        try:
+            r = self.modelo.responder(fase=fase, **kw)
+        except RecusaDoModelo:
+            raise
+        except Exception as e:  # limite de uso, rede, login: para com o estado salvo
+            raise ErroDoModelo(f"{type(e).__name__}: {e}") from e
         self.orc.registrar_uso(r.modelo, r.uso)
         self.registro.evento(
             "modelo",
