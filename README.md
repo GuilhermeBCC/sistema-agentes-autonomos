@@ -57,7 +57,10 @@ Quadro de estado (presente) · Registro (histórico) · Orçamento (tentativas, 
 
 ## Instalar
 
+Precisa de Python 3.10 ou mais novo e, para rodar com o Claude, do Claude Code instalado e logado no seu plano.
+
 ```bash
+git clone https://github.com/GuilhermeBCC/sistema-agentes-autonomos && cd sistema-agentes-autonomos
 python -m venv .venv && source .venv/bin/activate
 pip install -e .
 pytest            # 65 testes, sem rede e sem custo (modelo simulado)
