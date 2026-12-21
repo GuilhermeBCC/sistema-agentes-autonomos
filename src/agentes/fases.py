@@ -119,3 +119,37 @@ Para cada problema, dê a correção e um comando de verificação (começando c
 Escreva em português."""
 
 RUBRICA_EXTRA_FERRAMENTA = "Para ferramentas: entradas inválidas geram mensagem clara, não um traceback."
+
+
+def sistema(fase: str, ext=None) -> str:
+    """Instruções de uma fase. Sem extensões, é exatamente o texto do núcleo. Com extensões,
+    o que elas trazem vem depois, num bloco próprio: nunca substitui as regras acima."""
+    base = {"briefing": SISTEMA_BRIEFING, "planejador": SISTEMA_PLANEJADOR, "executor": SISTEMA_EXECUTOR, "revisor": SISTEMA_REVISOR}[fase]
+    if ext is None or ext.vazia:
+        return base
+    partes = []
+    externas = [f for f in ext.ferramentas.values() if f.efeito == "externo"]
+    if fase == "briefing" and externas:
+        partes.append(
+            "Ações deste projeto que também contam como ações de risco (liste-as em acoes_de_risco_previstas quando o pedido as envolver): "
+            + ", ".join(f.nome for f in externas)
+            + "."
+        )
+    if fase == "planejador":
+        if ext.ferramentas:
+            linhas = [f"- {f.nome} ({f.efeito}): {f.descricao}" for f in ext.ferramentas.values()]
+            partes.append(
+                "Ferramentas do projeto, além das do núcleo:\n" + "\n".join(linhas)
+                + "\nAs de efeito externo param no portão como as ações de risco: ponha-as numa etapa própria, no fim, depois que o conteúdo foi verificado."
+                + " As de efeito leitura podem ser usadas em qualquer etapa."
+            )
+        if ext.verificacoes:
+            linhas = [f"- `{v.nome} [argumentos]`: {v.descricao}" for v in ext.verificacoes.values()]
+            partes.append("Além de `pytest` e `python`, a verificação de uma etapa pode começar com uma destas verificações do projeto:\n" + "\n".join(linhas))
+    if fase == "executor" and ext.sinais:
+        partes.append("Sinais extras deste projeto, para usar em sinalizar:\n" + "\n".join(f"- {t}: {d}" for t, d in ext.sinais.items()))
+    if ext.instrucoes.get(fase):
+        partes.append("Instruções do projeto:\n" + ext.instrucoes[fase])
+    if not partes:
+        return base
+    return base + "\n\n## Do projeto que incorporou o sistema (" + ", ".join(ext.nomes) + ")\nAs regras do sistema acima continuam valendo e vêm primeiro.\n\n" + "\n\n".join(partes)

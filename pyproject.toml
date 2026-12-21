@@ -4,13 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sistema-agentes"
-version = "0.1.0"
-description = "Sistema de agentes que leva o trabalho até o fim (v0): um laço com 7 fases, travas no código e verificação por execução."
+version = "0.2.0"
+description = "Sistema de agentes agnóstico que leva o trabalho até o fim: um laço com 7 fases, travas no código, verificação por execução e extensões para qualquer projeto."
 requires-python = ">=3.10"
 dependencies = [
-  "anthropic>=2.20",
   "pytest>=8",
 ]
+
+[project.optional-dependencies]
+# só para o motor "api" (SDK com chave de API); o motor padrão, claude-code, não precisa
+api = ["anthropic>=2.20"]
 
 [project.scripts]
 agentes = "agentes.cli:main"
