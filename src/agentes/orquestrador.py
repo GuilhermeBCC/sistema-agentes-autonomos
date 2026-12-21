@@ -15,19 +15,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .ambiente import Ambiente
-from .fases import (
-    ESQUEMA_BRIEFING,
-    ESQUEMA_REVISAO,
-    SISTEMA_BRIEFING,
-    SISTEMA_EXECUTOR,
-    SISTEMA_PLANEJADOR,
-    SISTEMA_REVISOR,
-)
+from .extensoes import Extensao, Extensoes, combinar
+from .fases import ESQUEMA_BRIEFING, ESQUEMA_REVISAO, sistema
 from .ferramentas import Caixa, ResultadoFerramenta
 from .humano import Humano, Intervencao, RespostaHumano
 from .modelo import Modelo, RecusaDoModelo, Resposta
 from .orcamento import LimitesOrcamento, Orcamento
-from .plano import ESQUEMA_PLANO, comando_de_verificacao_valido, ordem_topologica, validar_plano
+from .plano import FERRAMENTAS_DE_ETAPA, comando_de_verificacao_valido, esquema_plano, ordem_topologica, validar_plano
 from .porteiro import Porteiro
 from .quadro import Quadro
 from .registro import Registro
@@ -75,7 +69,9 @@ class Orquestrador:
         pasta_estado: Path | None = None,
         limites: LimitesOrcamento | None = None,
         entradas: list[str] | None = None,
+        extensoes: "list[Extensao] | tuple[Extensao, ...] | Extensoes | None" = None,
     ):
+        self.ext = extensoes if isinstance(extensoes, Extensoes) else combinar(extensoes)
         self.modelo = modelo
         self.humano = humano
         self.pasta = Path(pasta_trabalho).resolve()
@@ -91,16 +87,22 @@ class Orquestrador:
             iniciais = [str(p) for p in _arquivos(self.pasta)]
             self.quadro.dados["arquivos_iniciais"] = iniciais
             self.quadro.dados["entradas"] = [str((self.pasta / e).resolve()) for e in entradas] if entradas is not None else iniciais
+            self.quadro.dados["extensoes"] = list(self.ext.nomes)
             self.quadro.salvar()
+        faltando = [n for n in self.quadro.dados.get("extensoes", []) if n not in self.ext.nomes]
+        if faltando:
+            # retomar sem uma extensão poderia tirar travas que o projeto pôs: recusa
+            raise ValueError(f"este estado foi criado com as extensões {faltando}; retome com elas carregadas")
         self.amb = Ambiente(self.pasta, protegidos=[Path(p) for p in self.quadro["entradas"]])
-        self.porteiro = Porteiro(set(self.quadro["arquivos_iniciais"]))
+        self.porteiro = Porteiro(set(self.quadro["arquivos_iniciais"]), self.ext)
         self.orc = Orcamento(self.limites)
-        self.verificador = Verificador(self.amb)
-        self.caixa = Caixa(self.amb, self.porteiro, self.quadro, self.registro, self.estado, self._pedir_humano)
+        self.verificador = Verificador(self.amb, self.ext.verificacoes, self.estado)
+        self.caixa = Caixa(self.amb, self.porteiro, self.quadro, self.registro, self.estado, self._pedir_humano, self.ext)
+        self.ferramentas_de_etapa = FERRAMENTAS_DE_ETAPA + [n for n, f in self.ext.ferramentas.items()]
 
     # ======================================================================
     def rodar(self, pedido: str) -> Resultado:
-        self.registro.evento("inicio", pedido=pedido, modelo=getattr(self.modelo, "nome", "?"))
+        self.registro.evento("inicio", pedido=pedido, modelo=getattr(self.modelo, "nome", "?"), extensoes=list(self.ext.nomes))
         try:
             if self.quadro["pedido"] is None:
                 self.quadro["pedido"] = pedido
@@ -196,7 +198,7 @@ class Orquestrador:
     def _briefing(self) -> None:
         self.quadro["fase"] = "briefing"
         msg = f"Pedido do humano:\n{self.quadro['pedido']}\n\nArquivos de entrada (somente leitura):\n{self._amostras()}"
-        b = self._chamar_json("briefing", SISTEMA_BRIEFING, [{"role": "user", "content": msg}], ESQUEMA_BRIEFING)
+        b = self._chamar_json("briefing", sistema("briefing", self.ext), [{"role": "user", "content": msg}], ESQUEMA_BRIEFING)
         para_humano, viram_suposicao = self.porteiro.triar_perguntas(b.get("perguntas", []))
         for s in b.get("suposicoes", []):
             self.quadro.adicionar_suposicao(s["tema"], s["texto"], "briefing")
@@ -233,13 +235,13 @@ class Orquestrador:
             )
         mensagens = [{"role": "user", "content": msg}]
         for tentativa in range(3):
-            r = self._chamar("planejador", sistema=SISTEMA_PLANEJADOR, mensagens=mensagens, esquema=ESQUEMA_PLANO)
+            r = self._chamar("planejador", sistema=sistema("planejador", self.ext), mensagens=mensagens, esquema=esquema_plano(self.ferramentas_de_etapa))
             try:
                 plano = r.json()
             except (json.JSONDecodeError, ValueError):
                 plano = {}
             novo = {"etapas": feitas + list(plano.get("etapas") or []), "suposicoes": plano.get("suposicoes", [])}
-            erros = validar_plano(novo) if plano else ["resposta não é um JSON de plano"]
+            erros = validar_plano(novo, self.ferramentas_de_etapa, tuple(self.ext.verificacoes)) if plano else ["resposta não é um JSON de plano"]
             self.registro.evento("plano", tentativa=tentativa + 1, valido=not erros, erros=erros, plano=plano)
             if not erros:
                 for s in plano.get("suposicoes", []):
@@ -352,7 +354,7 @@ class Orquestrador:
         ultimas: list[str] = []
         ultimo_texto = ""
         for _ in range(self.limites.turnos_por_tentativa):
-            r = self._chamar("executor", sistema=SISTEMA_EXECUTOR, mensagens=mensagens, ferramentas=ferramentas)
+            r = self._chamar("executor", sistema=sistema("executor", self.ext), mensagens=mensagens, ferramentas=ferramentas)
             mensagens.append({"role": "assistant", "content": r.conteudo_bruto})
             ultimo_texto = r.texto or ultimo_texto
             if not r.chamadas:
@@ -421,7 +423,7 @@ class Orquestrador:
                 + f"\n\nEntradas (amostra):\n{self._amostras_entradas()}\n\nEntrega (arquivos produzidos):\n{self._artefatos()}\n\n"
                 f"Evidência dos testes por etapa:\n{json.dumps(evid, ensure_ascii=False)[:20000]}"
             )
-            rev = self._chamar_json("revisor", SISTEMA_REVISOR, [{"role": "user", "content": msg}], ESQUEMA_REVISAO)
+            rev = self._chamar_json("revisor", sistema("revisor", self.ext), [{"role": "user", "content": msg}], ESQUEMA_REVISAO)
             self.quadro["revisoes"] = self.quadro["revisoes"] + [rev]
             relevantes = [p for p in rev.get("problemas", []) if p.get("gravidade") in ("alta", "media")]
             if not relevantes:
@@ -430,7 +432,7 @@ class Orquestrador:
                 return None  # problemas que sobraram vão para a entrega como pendências
             for n, p in enumerate(relevantes, 1):
                 verif = p.get("verificacao") or "pytest"
-                if comando_de_verificacao_valido(verif):
+                if comando_de_verificacao_valido(verif, tuple(self.ext.verificacoes)):
                     verif = "pytest"
                 etapa = {
                     "id": f"rev{rodada}_{n}",

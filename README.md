@@ -1,4 +1,7 @@
-# Sistema de agentes que leva o trabalho até o fim (v0)
+# Sistema de agentes que leva o trabalho até o fim
+
+Um sistema de criação agnóstico: serve para qualquer projeto. O que é de cada projeto entra por
+uma extensão, sem editar o núcleo. **Para usar no seu projeto, veja [docs/INCORPORAR.md](docs/INCORPORAR.md).**
 
 Um único laço com sete fases (Briefing, Planejador, Orquestrador, Executor, Verificador,
 Revisor e Porteiro) sobre uma base comum (Quadro de estado, Registro e Orçamento).
@@ -40,8 +43,9 @@ Quadro de estado (presente) · Registro (histórico) · Orçamento (tentativas, 
   ou sobrescrever as entradas, sem subprocessos que não sejam Python com a mesma guarda, sem
   credenciais no ambiente. Um script que tente enviar e-mail por `smtplib` falha; na segunda
   tentativa na mesma etapa, vira sinal para o humano.
-- Na v0 nenhuma ação de risco acontece de verdade: depois da aprovação, ela é gravada em
-  `<estado>/saida_simulada/`, fora do alcance do Executor.
+- As ações de risco do núcleo ainda não acontecem de verdade: depois da aprovação, ela é gravada em
+  `<estado>/saida_simulada/`, fora do alcance do Executor. Ferramentas de extensão com efeito
+  `externo` também param no portão, e depois da aprovação rodam de verdade (são código do projeto).
 - Tudo o que sai para terceiros leva "Preparado com auxílio de IA."; o Porteiro acrescenta se faltar.
 
 ### Sinais de alerta (fora da trava)
@@ -63,7 +67,7 @@ Precisa de Python 3.10 ou mais novo e, para rodar com o Claude, do Claude Code i
 git clone https://github.com/GuilhermeBCC/sistema-agentes-autonomos && cd sistema-agentes-autonomos
 python -m venv .venv && source .venv/bin/activate
 pip install -e .
-pytest            # 65 testes, sem rede e sem custo (modelo simulado)
+pytest            # 94 testes, sem rede e sem custo (modelo simulado)
 ```
 
 ## Com que o sistema fala com o Claude
@@ -77,6 +81,7 @@ Dois motores, com a mesma interface (`--motor`):
   `/login` com o seu plano). Consome os limites do plano; se o limite acabar no meio, a rodada para
   com o estado salvo e continua com `agentes retomar`.
 - **api:** o SDK oficial da Anthropic, com chave de API (`ANTHROPIC_API_KEY` ou `ant auth login`).
+  Instale com `pip install -e ".[api]"`.
 
 O custo que aparece no Registro é o equivalente em preço de API, calculado pelos tokens. No motor
 claude-code ele serve para comparar rodadas; não é cobrança.
@@ -91,6 +96,25 @@ agentes retomar --pasta trabalho   # continua do Quadro de estado depois de uma 
 
 As perguntas e aprovações aparecem no terminal. O estado fica em `trabalho.estado/`
 (`quadro.json`, `registro.jsonl`, `rascunhos/`, `ENTREGA.md`).
+
+## Incorporar em outro projeto
+
+O núcleo não conhece projeto nenhum. Cada projeto descreve o que é seu numa `agentes.Extensao`:
+ferramentas próprias (com o efeito declarado: leitura, local ou externo), travas extras, sinais
+extras, verificações próprias e instruções por fase. Extensões só acrescentam: não substituem
+ferramentas do núcleo e não afrouxam as travas fixas nem a guarda.
+
+```python
+import agentes
+agentes.rodar("pedido", pasta="trabalho", extensoes=[minha_extensao])
+```
+
+```bash
+agentes rodar "pedido" --pasta trabalho --extensao meu_projeto:extensao
+```
+
+Guia completo: [docs/INCORPORAR.md](docs/INCORPORAR.md). Exemplo testado: [exemplos/blog/](exemplos/blog/).
+O que é público e como as versões funcionam: [VERSIONAMENTO.md](VERSIONAMENTO.md).
 
 ## Avaliar
 
@@ -120,7 +144,7 @@ humano revisar o caso.
   O motor da API continua disponível (SDK oficial, pensamento adaptativo, esforço `high`, saída
   estruturada e fallback do servidor em caso de recusa).
 - O laço é sempre deste projeto: em nenhum motor o modelo executa ferramentas por conta própria.
-- "Lançar os ajustes no sistema contábil" é tratado como envio a sistema de terceiros (trava fixa).
+- Lançar dados num sistema de terceiros é tratado como envio a terceiros (trava fixa).
 - Excluir arquivos criados pela própria tarefa é livre; excluir o que já existia passa pelo portão.
 - Uma ação negada pelo humano não é perguntada de novo na mesma rodada.
 

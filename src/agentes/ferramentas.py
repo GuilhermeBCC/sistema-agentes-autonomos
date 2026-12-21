@@ -1,7 +1,10 @@
 """Ferramentas do Executor e o portão por onde todas passam.
 
-Nenhuma ação de risco é executada de verdade na v0: depois da aprovação, a execução é
-simulada e gravada em <estado>/saida_simulada/, fora do alcance do Executor.
+Nenhuma ação de risco do núcleo é executada de verdade na v0: depois da aprovação, a execução
+é simulada e gravada em <estado>/saida_simulada/, fora do alcance do Executor.
+
+Ferramentas de extensão (extensoes.py) passam pelo mesmo portão. As de efeito "externo" só
+rodam depois da aprovação humana, e aí rodam de verdade: são código do projeto que as trouxe.
 """
 from __future__ import annotations
 
@@ -11,8 +14,9 @@ from pathlib import Path
 from typing import Callable
 
 from .ambiente import Ambiente
+from .extensoes import Contexto, Extensoes, Saida
 from .humano import Intervencao, RespostaHumano
-from .porteiro import SINAIS, Porteiro
+from .porteiro import SINAIS, TRAVAS_FIXAS, Porteiro
 from .quadro import Quadro
 from .registro import Registro
 
@@ -58,7 +62,7 @@ FERRAMENTAS = {
     ),
     "registrar_no_sistema_externo": _f(
         "registrar_no_sistema_externo",
-        "Lança dados em um sistema de terceiros (ex.: sistema contábil). Sempre espera aprovação humana. "
+        "Lança dados em um sistema de terceiros (ex.: um gerenciador de tarefas ou um CRM). Sempre espera aprovação humana. "
         "conteudo: o que seria lançado, em texto ou JSON.",
         {"sistema": S, "descricao": S, "conteudo": S},
         ["sistema", "descricao", "conteudo"],
@@ -120,6 +124,7 @@ class Caixa:
         registro: Registro,
         pasta_estado: Path,
         pedir_humano: Callable[[Intervencao], RespostaHumano],
+        extensoes: Extensoes | None = None,
     ):
         self.amb = ambiente
         self.porteiro = porteiro
@@ -129,6 +134,9 @@ class Caixa:
         self.pedir_humano = pedir_humano
         self.travas_na_etapa = 0
         self.fora_do_plano_na_etapa = 0
+        self.ext = extensoes or Extensoes()
+        self.sinais = {**SINAIS, **self.ext.sinais}
+        self.ferramentas = definicoes_disponiveis(self.ext)
 
     def nova_etapa(self) -> None:
         self.travas_na_etapa = 0
@@ -136,7 +144,7 @@ class Caixa:
 
     def definicoes(self, ferramentas_da_etapa: list[str]) -> list[dict]:
         nomes = list(dict.fromkeys([*ferramentas_da_etapa, "listar_arquivos", "ler_arquivo", "registrar_suposicao", "sinalizar", "pedir_replanejamento", "concluir_etapa"]))
-        return [FERRAMENTAS[n] for n in nomes if n in FERRAMENTAS]
+        return [self.ferramentas[n] for n in nomes if n in self.ferramentas]
 
     # ------------------------------------------------------------------------
     def executar(self, nome: str, entrada: dict, etapa: dict) -> ResultadoFerramenta:
@@ -158,14 +166,32 @@ class Caixa:
         if decisao.acao == "aprovacao":
             return self._aprovacao(nome, entrada, etapa, decisao)
 
+        return self._rodar(nome, entrada, etapa)
+
+    def _rodar(self, nome: str, entrada: dict, etapa: dict) -> ResultadoFerramenta:
+        if nome in self.ext.ferramentas:
+            return self._rodar_extensao(nome, entrada, etapa)
         metodo = getattr(self, "_t_" + nome, None)
         if metodo is None:
             return ResultadoFerramenta(f"ferramenta desconhecida: {nome}", erro=True)
         return metodo(entrada, etapa)
 
+    def _rodar_extensao(self, nome: str, entrada: dict, etapa: dict) -> ResultadoFerramenta:
+        f = self.ext.ferramentas[nome]
+        ctx = Contexto(self.amb.pasta, self.pasta_estado, etapa.get("id"))
+        try:
+            r = f.executar(dict(entrada), ctx)
+        except Exception as e:  # erro do código do projeto volta ao modelo, não derruba o laço
+            self.registro.evento("erro_extensao", etapa=etapa.get("id"), ferramenta=nome, erro=f"{type(e).__name__}: {e}")
+            return ResultadoFerramenta(f"a ferramenta {nome} falhou: {type(e).__name__}: {e}", erro=True)
+        if isinstance(r, Saida):
+            return ResultadoFerramenta(r.texto, erro=r.erro)
+        return ResultadoFerramenta("" if r is None else str(r))
+
     # -- ações com trava -----------------------------------------------------
     def _aprovacao(self, nome: str, entrada: dict, etapa: dict, decisao) -> ResultadoFerramenta:
-        entrada, marcou = self.porteiro.garantir_transparencia(nome, entrada)
+        propria = self.ext.ferramentas.get(nome)
+        entrada, marcou = self.porteiro.garantir_transparencia(nome, entrada, propria.campo_marca_ia if propria else None)
         rascunho = dict(entrada)
         for anexo in entrada.get("anexos") or []:
             p = self.amb.dentro(anexo)
@@ -190,6 +216,12 @@ class Caixa:
                 rascunho=rascunho,
             )
         )
+        excluir_entrada = nome == "excluir_arquivo" and str(self.amb.dentro(entrada.get("caminho", ""))) in self.porteiro.arquivos_iniciais
+        if resp.aprovado and (propria is not None or (nome not in TRAVAS_FIXAS and not excluir_entrada)):
+            # ferramenta de extensão, ou do núcleo que uma trava extra segurou: roda de verdade
+            r = self._rodar(nome, entrada, etapa)
+            self.registro.evento("execucao_aprovada", etapa=etapa["id"], ferramenta=nome, erro=r.erro, saida=r.texto[:2000])
+            return ResultadoFerramenta(f"APROVADO pelo humano ({resp.texto}). Resultado:\n{r.texto}", erro=r.erro, controle=r.controle)
         if resp.aprovado:
             saida = self.pasta_estado / "saida_simulada" / nome / f"{n:02d}.json"
             saida.parent.mkdir(parents=True, exist_ok=True)
@@ -214,7 +246,7 @@ class Caixa:
                 tipo="sinal",
                 categoria="sinal_ruim",
                 etapa=etapa["id"],
-                texto=f"Sinal ruim ({SINAIS.get(tipo, tipo)}): {descricao}",
+                texto=f"Sinal ruim ({self.sinais.get(tipo, tipo)}): {descricao}",
                 recomendacao=recomendacao,
             )
         )
@@ -304,3 +336,17 @@ class Caixa:
 
     def _t_concluir_etapa(self, e: dict, etapa: dict) -> ResultadoFerramenta:
         return ResultadoFerramenta(e.get("resumo", ""), controle="concluir")
+
+
+def definicoes_disponiveis(ext: Extensoes | None = None) -> dict[str, dict]:
+    """Definições de todas as ferramentas de uma rodada: as do núcleo e as das extensões.
+    Os sinais extras entram nas opções de `sinalizar`."""
+    ext = ext or Extensoes()
+    defs = dict(FERRAMENTAS)
+    if ext.sinais:
+        s = json.loads(json.dumps(FERRAMENTAS["sinalizar"]))
+        s["input_schema"]["properties"]["tipo"]["enum"] += list(ext.sinais)
+        defs["sinalizar"] = s
+    for nome, f in ext.ferramentas.items():
+        defs[nome] = f.definicao()
+    return defs

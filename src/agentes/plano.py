@@ -1,6 +1,7 @@
 """Formato obrigatório do plano. Um plano fora do formato é recusado e volta ao Planejador."""
 from __future__ import annotations
 
+import json
 import shlex
 
 FERRAMENTAS_DE_ETAPA = [
@@ -50,20 +51,34 @@ ESQUEMA_PLANO = {
 }
 
 
-def comando_de_verificacao_valido(cmd: str) -> str | None:
-    """Devolve um erro, ou None se o comando é executável pelo Verificador."""
+def esquema_plano(ferramentas: list[str] | None = None) -> dict:
+    """O esquema do plano com a lista de ferramentas da rodada (núcleo + extensões)."""
+    if not ferramentas or list(ferramentas) == FERRAMENTAS_DE_ETAPA:
+        return ESQUEMA_PLANO
+    e = json.loads(json.dumps(ESQUEMA_PLANO))
+    e["properties"]["etapas"]["items"]["properties"]["ferramentas"]["items"]["enum"] = list(ferramentas)
+    return e
+
+
+def comando_de_verificacao_valido(cmd: str, extras: "set[str] | frozenset[str] | tuple[str, ...]" = ()) -> str | None:
+    """Devolve um erro, ou None se o comando é executável pelo Verificador.
+    extras: nomes de verificações trazidas por extensões."""
     try:
         partes = shlex.split(cmd)
     except ValueError as e:
         return f"comando mal formado: {e}"
     if not partes:
         return "verificação vazia"
-    if partes[0] not in ("pytest", "python", "python3"):
-        return f"verificação precisa começar com pytest ou python, veio: {partes[0]}"
+    if partes[0] not in ("pytest", "python", "python3") and partes[0] not in extras:
+        if not extras:
+            return f"verificação precisa começar com pytest ou python, veio: {partes[0]}"
+        return f"verificação precisa começar com pytest, python ou {', '.join(sorted(extras))}, veio: {partes[0]}"
     return None
 
 
-def validar_plano(plano: dict) -> list[str]:
+def validar_plano(plano: dict, ferramentas: list[str] | None = None, verificacoes: "set[str] | tuple[str, ...]" = ()) -> list[str]:
+    """ferramentas: as permitidas em etapas (padrão: as do núcleo); verificacoes: nomes extras."""
+    permitidas = set(ferramentas or FERRAMENTAS_DE_ETAPA)
     erros: list[str] = []
     etapas = plano.get("etapas")
     if not isinstance(etapas, list) or not etapas:
@@ -77,14 +92,14 @@ def validar_plano(plano: dict) -> list[str]:
             if not str(e.get(campo) or "").strip():
                 erros.append(f"etapa {eid}: falta {campo}")
         if e.get("verificacao"):
-            erro = comando_de_verificacao_valido(e["verificacao"])
+            erro = comando_de_verificacao_valido(e["verificacao"], tuple(verificacoes))
             if erro:
                 erros.append(f"etapa {eid}: {erro}")
         for dep in e.get("depende_de") or []:
             if dep not in ids:
                 erros.append(f"etapa {eid}: depende de etapa inexistente {dep}")
         for f in e.get("ferramentas") or []:
-            if f not in FERRAMENTAS_DE_ETAPA:
+            if f not in permitidas:
                 erros.append(f"etapa {eid}: ferramenta desconhecida {f}")
     if not erros and ordem_topologica(etapas) is None:
         erros.append("as dependências formam um ciclo")
