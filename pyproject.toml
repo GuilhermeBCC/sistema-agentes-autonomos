@@ -26,5 +26,5 @@ agentes = ["guarda/*.py"]
 
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "exemplos/casos-de-uso"]
 norecursedirs = ["referencias"]

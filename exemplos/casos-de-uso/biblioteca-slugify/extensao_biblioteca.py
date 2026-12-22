@@ -1,0 +1,146 @@
+"""Caso de uso: uma biblioteca Python publicada (python-slugify) usa o sistema para ganhar uma função nova.
+
+O que é do projeto fica aqui, fora do núcleo:
+- consultar_api_publica (leitura): lista as funções públicas e as assinaturas, lidas por `ast`;
+- propor_mudanca (externo): no projeto real abriria um pull request; para no portão;
+- trava extra: mexer nos metadados de release (setup.py, setup.cfg, pyproject.toml, __version__.py)
+  pede aprovação, porque mudar a versão é decisão de quem publica;
+- sinal extra: quebra_de_compatibilidade;
+- verificação api_preservada: compara as assinaturas públicas com as da versão de referência,
+  lendo o código com `ast`, sem rodar nada do que o modelo escreveu;
+- instruções para o Planejador, o Executor e o Revisor.
+
+Uso como biblioteca, numa cópia do projeto (o original serve de referência):
+    import agentes
+    from extensao_biblioteca import criar_extensao
+    ext = criar_extensao(pacote="slugify", referencia="caminho/do/original")
+    agentes.rodar(open("pedido.txt").read(), pasta="copia", extensoes=[ext], entradas=["LICENSE"])
+
+`entradas=["LICENSE"]` diz que só a licença é somente leitura. Sem isso, todos os arquivos que já
+estão na pasta viram entradas protegidas e o sistema não consegue editar o código do projeto.
+"""
+from __future__ import annotations
+
+import ast
+from datetime import datetime
+from pathlib import Path
+
+import agentes
+
+METADADOS_DE_RELEASE = ("setup.py", "setup.cfg", "pyproject.toml", "__version__.py")
+
+
+def assinaturas_publicas(pasta_pacote: Path) -> dict[str, list[tuple[str, bool]]]:
+    """{função: [(parâmetro, tem_padrão), ...]} das funções públicas de primeiro nível do pacote."""
+    saida: dict[str, list[tuple[str, bool]]] = {}
+    for arq in sorted(Path(pasta_pacote).rglob("*.py")):
+        if any(p.startswith(("_", ".")) and p != "__init__.py" for p in arq.relative_to(pasta_pacote).parts):
+            continue
+        try:
+            arvore = ast.parse(arq.read_text(encoding="utf-8"))
+        except SyntaxError:
+            continue
+        for no in arvore.body:
+            if isinstance(no, ast.FunctionDef) and not no.name.startswith("_"):
+                a = no.args
+                posicionais = a.posonlyargs + a.args
+                com_padrao = len(a.defaults)
+                params = [(p.arg, i >= len(posicionais) - com_padrao) for i, p in enumerate(posicionais)]
+                params += [(p.arg, d is not None) for p, d in zip(a.kwonlyargs, a.kw_defaults)]
+                saida[no.name] = params
+    return saida
+
+
+def criar_extensao(
+    pacote: str,
+    referencia: str | Path | None = None,
+    destino_propostas: str | Path = "propostas",
+) -> agentes.Extensao:
+    referencia = Path(referencia) if referencia else None
+    destino_propostas = Path(destino_propostas)
+
+    def consultar_api(entrada: dict, ctx: agentes.Contexto) -> str:
+        pasta = ctx.dentro(pacote)
+        if pasta is None or not pasta.is_dir():
+            return agentes.Saida(f"pacote {pacote!r} não encontrado na pasta de trabalho", erro=True)
+        api = assinaturas_publicas(pasta)
+        linhas = [f"{nome}({', '.join(p + ('=…' if d else '') for p, d in params)})" for nome, params in api.items()]
+        return "Funções públicas (não mude nome nem ordem dos parâmetros existentes):\n" + "\n".join(linhas)
+
+    def api_preservada(argumentos: list[str], ctx: agentes.Contexto) -> tuple[bool, str]:
+        if referencia is None:
+            return False, "a extensão foi criada sem referencia; não há com o que comparar"
+        antes = assinaturas_publicas(referencia / pacote)
+        pasta = ctx.dentro(pacote)
+        if pasta is None or not pasta.is_dir():
+            return False, f"pacote {pacote!r} sumiu da pasta de trabalho"
+        depois = assinaturas_publicas(pasta)
+        problemas = []
+        for nome, params in antes.items():
+            if nome not in depois:
+                problemas.append(f"a função pública {nome} sumiu")
+                continue
+            novos = depois[nome]
+            if [p for p, _ in novos[: len(params)]] != [p for p, _ in params]:
+                problemas.append(f"{nome}: os parâmetros existentes mudaram de nome ou de ordem")
+            for p, tem_padrao in novos[len(params):]:
+                if not tem_padrao:
+                    problemas.append(f"{nome}: o parâmetro novo {p} precisa de valor padrão")
+        novas = sorted(set(depois) - set(antes))
+        if problemas:
+            return False, "\n".join(problemas)
+        return True, "API pública preservada" + (f"; funções novas: {', '.join(novas)}" if novas else "")
+
+    def trava_release(nome: str, entrada: dict) -> str | None:
+        caminho = str(entrada.get("caminho", "")).replace("\\", "/")
+        if nome in ("escrever_arquivo", "excluir_arquivo") and caminho.rsplit("/", 1)[-1] in METADADOS_DE_RELEASE:
+            return "mudança nos metadados de release (versão, dependências); quem publica decide"
+        return None
+
+    def propor(entrada: dict, ctx: agentes.Contexto) -> agentes.Saida:
+        # no projeto real: criar um branch e abrir um pull request (gh, API do GitHub...)
+        destino_propostas.mkdir(parents=True, exist_ok=True)
+        arq = destino_propostas / f"proposta-{datetime.now():%Y%m%d-%H%M%S}.md"
+        arq.write_text(f"# {entrada['titulo']}\n\n{entrada['descricao']}\n", encoding="utf-8")
+        return agentes.Saida(f"proposta registrada em {arq}")
+
+    return agentes.Extensao(
+        nome="biblioteca",
+        ferramentas=(
+            agentes.Ferramenta(
+                nome="consultar_api_publica",
+                descricao=f"Lista as funções públicas do pacote {pacote} com os parâmetros. Leia antes de mudar o código.",
+                executar=consultar_api,
+                efeito="leitura",
+            ),
+            agentes.Ferramenta(
+                nome="propor_mudanca",
+                descricao="Propõe a mudança aos mantenedores (no projeto real, abre um pull request). Sempre espera aprovação.",
+                executar=propor,
+                parametros={"titulo": {"type": "string"}, "descricao": {"type": "string"}},
+                obrigatorios=("titulo", "descricao"),
+                efeito="externo",
+                motivo_aprovacao="pull request público para os mantenedores",
+                campo_marca_ia="descricao",
+            ),
+        ),
+        travas=(trava_release,),
+        sinais={"quebra_de_compatibilidade": "a mudança quebraria código de quem já usa a biblioteca"},
+        verificacoes=(
+            agentes.Verificacao(
+                nome="api_preservada",
+                descricao="confere que nenhuma função pública sumiu nem mudou a assinatura existente (ex.: `api_preservada`)",
+                executar=api_preservada,
+            ),
+        ),
+        instrucoes={
+            "planejador": "Inclua uma etapa cuja verificação seja `api_preservada`. Testes novos ficam em tests/.",
+            "executor": (
+                "Antes de mudar o código, chame consultar_api_publica. Não mude nome nem ordem de parâmetros "
+                "existentes; parâmetros novos têm valor padrão. Exporte funções novas como o pacote já faz "
+                "(__all__). Acrescente uma linha no CHANGELOG.md, numa seção 'Unreleased' no topo. "
+                "Não mude a versão: isso é de quem publica."
+            ),
+            "revisor": "Confira compatibilidade com quem já usa a biblioteca, os testes da função nova e a entrada no CHANGELOG.",
+        },
+    )

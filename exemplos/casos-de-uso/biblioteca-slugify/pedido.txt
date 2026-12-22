@@ -1,0 +1,1 @@
+Acrescente ao pacote slugify uma função unique_slugify(text, existing, **opções) que devolve um slug que ainda não está em existing, acrescentando -2, -3... quando o slug já estiver em uso. Exporte a função no pacote, escreva os testes e registre a mudança no CHANGELOG. Quem já usa a biblioteca não pode quebrar.

@@ -1,0 +1,1 @@
+A partir de iso3166-1.json, gere dados/cplp.csv com os nove países da Comunidade dos Países de Língua Portuguesa: código de duas letras, código de três letras, código numérico, nome, nome oficial e o nome em português. Deixe também um teste que confira o arquivo e publique a versão 2026.12 do recorte.

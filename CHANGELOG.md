@@ -1,5 +1,12 @@
 # Mudanças
 
+## Ainda não lançado
+
+- Casos de uso em `exemplos/casos-de-uso/`: uma biblioteca (python-slugify), uma documentação
+  Sphinx (Click) e um repositório de dados (ISO 3166-1) incorporando a v0.2.0 com extensões
+  próprias, testados com o modelo simulado. O README da pasta lista o que faltou na interface.
+  Nada muda na API.
+
 ## 0.2.0
 
 Interfaces para outros projetos incorporarem o sistema sem editar o núcleo.

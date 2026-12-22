@@ -113,7 +113,7 @@ agentes.rodar("pedido", pasta="trabalho", extensoes=[minha_extensao])
 agentes rodar "pedido" --pasta trabalho --extensao meu_projeto:extensao
 ```
 
-Guia completo: [docs/INCORPORAR.md](docs/INCORPORAR.md). Exemplo testado: [exemplos/blog/](exemplos/blog/).
+Guia completo: [docs/INCORPORAR.md](docs/INCORPORAR.md). Exemplo testado: [exemplos/blog/](exemplos/blog/). Casos de uso em projetos reais: [exemplos/casos-de-uso/](exemplos/casos-de-uso/).
 O que é público e como as versões funcionam: [VERSIONAMENTO.md](VERSIONAMENTO.md).
 
 ## Avaliar

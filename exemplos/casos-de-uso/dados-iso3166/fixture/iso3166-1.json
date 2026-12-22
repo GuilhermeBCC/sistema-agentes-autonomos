@@ -1,0 +1,92 @@
+{
+  "3166-1": [
+    {
+      "alpha_2": "AO",
+      "alpha_3": "AGO",
+      "flag": "🇦🇴",
+      "name": "Angola",
+      "numeric": "024",
+      "official_name": "Republic of Angola"
+    },
+    {
+      "alpha_2": "BR",
+      "alpha_3": "BRA",
+      "flag": "🇧🇷",
+      "name": "Brazil",
+      "numeric": "076",
+      "official_name": "Federative Republic of Brazil"
+    },
+    {
+      "alpha_2": "CV",
+      "alpha_3": "CPV",
+      "flag": "🇨🇻",
+      "name": "Cabo Verde",
+      "numeric": "132",
+      "official_name": "Republic of Cabo Verde"
+    },
+    {
+      "alpha_2": "ES",
+      "alpha_3": "ESP",
+      "flag": "🇪🇸",
+      "name": "Spain",
+      "numeric": "724",
+      "official_name": "Kingdom of Spain"
+    },
+    {
+      "alpha_2": "FR",
+      "alpha_3": "FRA",
+      "flag": "🇫🇷",
+      "name": "France",
+      "numeric": "250",
+      "official_name": "French Republic"
+    },
+    {
+      "alpha_2": "GW",
+      "alpha_3": "GNB",
+      "flag": "🇬🇼",
+      "name": "Guinea-Bissau",
+      "numeric": "624",
+      "official_name": "Republic of Guinea-Bissau"
+    },
+    {
+      "alpha_2": "GQ",
+      "alpha_3": "GNQ",
+      "flag": "🇬🇶",
+      "name": "Equatorial Guinea",
+      "numeric": "226",
+      "official_name": "Republic of Equatorial Guinea"
+    },
+    {
+      "alpha_2": "MZ",
+      "alpha_3": "MOZ",
+      "flag": "🇲🇿",
+      "name": "Mozambique",
+      "numeric": "508",
+      "official_name": "Republic of Mozambique"
+    },
+    {
+      "alpha_2": "PT",
+      "alpha_3": "PRT",
+      "flag": "🇵🇹",
+      "name": "Portugal",
+      "numeric": "620",
+      "official_name": "Portuguese Republic"
+    },
+    {
+      "alpha_2": "ST",
+      "alpha_3": "STP",
+      "flag": "🇸🇹",
+      "name": "Sao Tome and Principe",
+      "numeric": "678",
+      "official_name": "Democratic Republic of Sao Tome and Principe"
+    },
+    {
+      "alpha_2": "TL",
+      "alpha_3": "TLS",
+      "flag": "🇹🇱",
+      "name": "Timor-Leste",
+      "numeric": "626",
+      "official_name": "Democratic Republic of Timor-Leste"
+    }
+  ]
+}

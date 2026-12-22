@@ -112,6 +112,9 @@ agentes.rodar("Escreva o post da semana a partir de notas.md", pasta="trabalho",
 agentes rodar "Escreva o post da semana a partir de notas.md" --pasta trabalho --extensao meu_blog:extensao
 ```
 
+Mais exemplos, em projetos reais (uma biblioteca, uma documentação e um repositório de dados), estão em
+[`exemplos/casos-de-uso/`](../exemplos/casos-de-uso/).
+
 `--extensao modulo:objeto` pode repetir. O objeto pode ser uma `Extensao`, uma lista delas, ou
 uma função sem argumentos que devolve uma delas. O módulo é procurado também na pasta atual.
 
