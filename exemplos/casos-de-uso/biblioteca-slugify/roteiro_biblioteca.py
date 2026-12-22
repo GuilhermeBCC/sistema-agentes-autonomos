@@ -155,8 +155,11 @@ def humano_do_caso(aprovar_pr: bool = True) -> agentes.HumanoRoteirizado:
     """Nega a mudança de versão; aprova (ou não) o pull request."""
 
     def responder(i: agentes.Intervencao):
-        if i.tipo != "aprovacao":
-            return None
+        # numa rodada sem ninguém olhando, um sinal ou uma pergunta seguem a recomendação do sistema
+        if i.tipo == "sinal":
+            return agentes.RespostaHumano(f"siga a recomendação: {i.recomendacao}", parar=False)
+        if i.tipo == "pergunta":
+            return agentes.RespostaHumano(i.recomendacao or "use o padrão mais razoável e registre a suposição")
         if "metadados de release" in i.texto:
             return agentes.RespostaHumano("não mude a versão", aprovado=False)
         return agentes.RespostaHumano("pode", aprovado=aprovar_pr)

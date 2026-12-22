@@ -58,3 +58,18 @@ def test_checar_docs_pega_pagina_fora_do_indice(tmp_path):
 def test_entradas_fora_de_deixa_docs_editavel():
     protegidos = entradas_fora_de(AQUI / "fixture", "docs")
     assert "src/click/decorators.py" in protegidos and not any(p.startswith("docs/") for p in protegidos)
+
+
+def test_trava_deixa_scripts_auxiliares_e_segura_o_resto():
+    trava = criar_extensao().travas[0]
+    assert trava("escrever_arquivo", {"caminho": ".rascunho/conferir.py"}) is None
+    assert trava("escrever_arquivo", {"caminho": "docs/nova.rst"}) is None
+    assert "fora de docs/" in trava("escrever_arquivo", {"caminho": "examples/x.py"})
+    assert "Sphinx" in trava("escrever_arquivo", {"caminho": "docs/conf.py"})
+
+
+def test_humano_automatico_segue_sinal_e_nega_escopo():
+    h = humano_do_caso()
+    assert h.intervir(agentes.Intervencao("sinal", "sinal_ruim", "e1", "falhou", recomendacao="usar checar_docs")).parar is False
+    assert h.intervir(agentes.Intervencao("aprovacao", "irreversivel", "e1", "escrita fora de docs/")).aprovado is False
+    assert h.intervir(agentes.Intervencao("aprovacao", "irreversivel", "e1", "a configuração do Sphinx muda o site inteiro")).aprovado is False

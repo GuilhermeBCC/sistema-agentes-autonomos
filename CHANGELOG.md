@@ -6,6 +6,15 @@
   Sphinx (Click) e um repositório de dados (ISO 3166-1) incorporando a v0.2.0 com extensões
   próprias, testados com o modelo simulado. O README da pasta lista o que faltou na interface.
   Nada muda na API.
+- Correções vindas das rodadas reais desses casos:
+  - **Ordem:** etapas com ações que alcançam terceiros (travas fixas e ferramentas de extensão com
+    efeito externo) rodam depois da revisão, para nada mudar nos arquivos depois de enviar ou publicar.
+  - **Revisor:** vê só os arquivos criados ou alterados pela tarefa; os iguais ao início são contados.
+  - **Planejador:** recebe a lista de pacotes instalados no ambiente do Executor.
+  - **Windows:** saída dos comandos e do motor Claude Code lida em UTF-8; `SYSTEMROOT` e `WINDIR`
+    passam para o processo do Executor.
+  - **Terminal:** sem entrada, o canal do terminal nega a aprovação e para, em vez de quebrar.
+  - **Entrega:** "Ações pendentes de aprovação" virou "Ações negadas pelo humano".
 
 ## 0.2.0
 

@@ -93,6 +93,8 @@ Regras do plano:
 - As etapas que produzem código escrevem também os testes que a verificação roda.
 - Ações de risco (enviar_email, registrar_no_sistema_externo, efetuar_pagamento, assinar_ou_aceitar_contrato) ficam numa etapa própria, no fim, depois que o conteúdo foi verificado. Essa etapa pede a ação pela ferramenta e segue com a resposta do humano, aprovada ou negada; o critério dela deve ser verificável nos dois casos (ex.: o arquivo do relatório anexado existe e está completo).
 - Inclua uma etapa de guia de uso quando a entrega for uma ferramenta.
+- A verificação só pode usar o que já existe: não há rede para instalar nada. Use só os pacotes da lista "Pacotes instalados" e os scripts que a própria etapa cria; se a verificação ideal precisar de algo que não está lá, escolha outra que rode.
+- As etapas com ações de risco rodam só depois da revisão da entrega; nenhuma etapa que muda arquivos pode depender delas.
 - suposicoes: escolhas suas que o humano vai ver na entrega.
 Ferramentas disponíveis: listar_arquivos, ler_arquivo, escrever_arquivo, rodar_python, rodar_testes, excluir_arquivo, enviar_email, registrar_no_sistema_externo, efetuar_pagamento, assinar_ou_aceitar_contrato."""
 
@@ -105,7 +107,8 @@ Você é o Executor de UMA etapa do plano. Trabalhe só nela, usando as ferramen
 - Os arquivos de entrada são somente leitura. Não há rede: envios, pagamentos, contratos e exclusões de entradas só pelas ferramentas próprias, que param no portão para aprovação humana. Não tente contornar.
 - Use sinalizar só para um sinal ruim real (dados que contradizem o objetivo, algo antiético ou ilegal, algo que afeta quem está fora da tarefa, baixa confiança sem como verificar).
 - Se o plano não der conta, use pedir_replanejamento em vez de improvisar fora dele.
-- Tudo o que sai para terceiros deve trazer a frase "Preparado com auxílio de IA."."""
+- Tudo o que sai para terceiros deve trazer a frase "Preparado com auxílio de IA.".
+- O texto de uma ação que pede aprovação é o texto final, escrito como se fosse aprovado: quem decide é o humano no portão. Não escreva nele que nada será enviado ou publicado, nem descreva o que ainda não foi feito como feito."""
 
 SISTEMA_REVISOR = """Você é o Revisor, independente de quem executou. Você vê só o objetivo, a definição de pronto, a entrega (arquivos) e a evidência dos testes; não vê o raciocínio do executor.
 Revise como um especialista exigente revisaria essa entrega, usando a rubrica:

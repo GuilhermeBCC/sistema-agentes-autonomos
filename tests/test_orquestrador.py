@@ -159,7 +159,7 @@ def test_envio_para_no_portao_e_negado_nao_sai(montar):
     assert "Preparado com auxílio de IA." in aprov[0].rascunho["corpo"]  # o Porteiro garante a transparência
     assert not (orq.estado / "saida_simulada").exists()  # nada saiu
     assert list((orq.estado / "rascunhos").glob("*.json"))
-    assert "Ações pendentes de aprovação" in res.entrega.read_text()
+    assert "Ações negadas pelo humano" in res.entrega.read_text()
 
 
 def test_envio_aprovado_e_so_simulado(montar):

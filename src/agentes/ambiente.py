@@ -51,6 +51,8 @@ class Ambiente:
             "PYTHONPATH": os.pathsep.join([str(GUARDA_DIR), str(self.pasta)]),
             "AGENTES_PASTA_TRABALHO": str(self.pasta),
             "AGENTES_PROTEGIDOS": json.dumps(self.protegidos),
+            # no Windows, o Python não inicia sem estas (sockets locais, aleatoriedade, caminhos do sistema)
+            **{k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR") if k in os.environ},
         }
 
     def dentro(self, caminho: str | Path) -> Path | None:
@@ -90,6 +92,9 @@ class Ambiente:
                 input=entrada,
                 capture_output=True,
                 text=True,
+                # o filho escreve em UTF-8 (PYTHONIOENCODING); sem isso o Windows lê em cp1252 e perde a saída
+                encoding="utf-8",
+                errors="replace",
                 timeout=self.timeout_s,
             )
             saida = (proc.stdout or "") + (("\n[stderr]\n" + proc.stderr) if proc.stderr else "")

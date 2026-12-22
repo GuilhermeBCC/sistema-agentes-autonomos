@@ -143,9 +143,12 @@ def criar_roteiro(pasta: Path) -> Roteiro:
 
 def humano_do_caso(aprovar_publicacao: bool = True) -> agentes.HumanoRoteirizado:
     def responder(i: agentes.Intervencao):
-        if i.tipo != "aprovacao":
-            return None
-        if "fora de docs/" in i.texto:
+        # numa rodada sem ninguém olhando, um sinal ou uma pergunta seguem a recomendação do sistema
+        if i.tipo == "sinal":
+            return agentes.RespostaHumano(f"siga a recomendação: {i.recomendacao}", parar=False)
+        if i.tipo == "pergunta":
+            return agentes.RespostaHumano(i.recomendacao or "use o padrão mais razoável e registre a suposição")
+        if "fora de docs/" in i.texto or "configuração do Sphinx" in i.texto:
             return agentes.RespostaHumano("não, só a documentação", aprovado=False)
         return agentes.RespostaHumano("pode publicar", aprovado=aprovar_publicacao)
 

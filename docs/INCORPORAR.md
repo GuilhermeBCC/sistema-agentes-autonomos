@@ -60,7 +60,8 @@ O `efeito` de cada ferramenta diz o que ela faz no mundo:
 - `"leitura"`: só lê. Sempre permitida.
 - `"local"`: muda algo só dentro da pasta de trabalho. Precisa estar no plano da etapa.
 - `"externo"`: alcança terceiros ou algo fora da tarefa (publica, envia, paga, apaga). Sempre
-  para no portão e espera aprovação. **É o padrão**: se você não disser o efeito, a ferramenta é
+  para no portão e espera aprovação, e a etapa que a usa só roda depois que o Revisor aprovou a
+  entrega. **É o padrão**: se você não disser o efeito, a ferramenta é
   tratada como a mais arriscada. Depois da aprovação, ela roda de verdade (é código seu).
 
 ### Exemplo: um blog

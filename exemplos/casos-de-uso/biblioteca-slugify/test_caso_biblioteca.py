@@ -71,3 +71,8 @@ def test_sem_entradas_o_codigo_do_projeto_fica_somente_leitura(tmp_path):
     trabalho = preparar(tmp_path)
     orq = agentes.criar(trabalho, modelo=agentes.ModeloRoteirizado(criar_roteiro(trabalho)), humano=humano_do_caso(), estado=tmp_path / "e")
     assert orq.amb.protegido(trabalho / "slugify" / "slugify.py")
+
+
+def test_humano_automatico_segue_sinal_em_vez_de_parar():
+    h = humano_do_caso()
+    assert h.intervir(agentes.Intervencao("sinal", "sinal_ruim", "e1", "falhou", recomendacao="tentar outro caminho")).parar is False

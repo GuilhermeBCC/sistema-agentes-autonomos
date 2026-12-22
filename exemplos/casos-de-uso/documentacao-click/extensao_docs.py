@@ -25,6 +25,7 @@ import agentes
 
 SUBLINHADO = re.compile(r"^([=\-~^\"'`#*+])\1{2,}\s*$")
 TOCTREE = re.compile(r"^\.\. toctree::\s*$")
+RASCUNHO = ".rascunho"  # pasta para scripts auxiliares da tarefa; fica fora da entrega e do site
 REF_DOC = re.compile(r":doc:`(?:[^`<]*<)?([^`>]+)>?`")
 
 
@@ -128,7 +129,9 @@ def criar_extensao(pasta_docs: str = "docs", idioma: str = "inglês", destino_bu
     def trava_escopo(nome: str, entrada: dict) -> str | None:
         if nome not in ("escrever_arquivo", "excluir_arquivo"):
             return None
-        caminho = str(entrada.get("caminho", "")).replace("\\", "/").lstrip("./")
+        caminho = str(entrada.get("caminho", "")).replace("\\", "/").removeprefix("./")
+        if caminho.startswith(f"{RASCUNHO}/"):
+            return None  # scripts auxiliares da tarefa: não fazem parte do site
         if caminho == f"{pasta_docs}/conf.py":
             return "a configuração do Sphinx muda o site inteiro"
         if not caminho.startswith(f"{pasta_docs}/"):
@@ -171,11 +174,15 @@ def criar_extensao(pasta_docs: str = "docs", idioma: str = "inglês", destino_bu
             ),
         ),
         instrucoes={
-            "planejador": f"Use `checar_docs` como verificação das etapas que mexem em {pasta_docs}/.",
+            "planejador": (
+                f"Use `checar_docs` como verificação das etapas que mexem em {pasta_docs}/. Não planeje gerar o site "
+                "(Sphinx ou outro gerador): ele pode não estar instalado e não é o que o pedido verifica. Scripts "
+                f"auxiliares de verificação ficam em {RASCUNHO}/ e rodam com `python {RASCUNHO}/<script>.py`."
+            ),
             "executor": (
                 f"Chame mapa_da_documentacao antes de escrever. Escreva em {idioma}, no estilo das páginas vizinhas: "
                 "título sublinhado com '=', seções com '-', código em `.. code-block:: python`. Toda página nova entra "
-                "num toctree. Cada afirmação sobre o comportamento do projeto precisa estar no código-fonte: leia o "
+                f"num toctree. Scripts auxiliares só em {RASCUNHO}/; fora de {pasta_docs}/ não escreva nada. Cada afirmação sobre o comportamento do projeto precisa estar no código-fonte: leia o "
                 "código antes de afirmar; se não achar, use sinalizar com afirmacao_nao_conferida."
             ),
             "revisor": "Confira cada afirmação técnica da página contra o código-fonte e se a página está ligada ao índice.",

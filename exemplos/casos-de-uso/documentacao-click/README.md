@@ -34,8 +34,11 @@ python rodar_no_projeto_real.py click-8.1.7 --real     # modelo de verdade: gast
   segurou a escrita em `examples/` (fora de `docs/`) e o humano negou.
 - O Briefing viu os 20 primeiros arquivos em ordem alfabética, de 128: `CHANGES.rst`, a licença,
   três imagens PNG... e nada de `src/`. O projeto não tem como dizer o que importa.
-- O Revisor recebeu 100 mil caracteres com todas as páginas de `docs/`, e 8 foram cortadas por
-  tamanho. A página nova entrou por sorte da ordem alfabética: com outro nome, teria ficado de fora.
+- O Revisor recebia 100 mil caracteres com todas as páginas de `docs/`, e 8 eram cortadas por
+  tamanho. Corrigido no núcleo: agora ele vê só o que mudou (24 mil caracteres, nada cortado).
+- Na rodada real, o plano dependia do Sphinx, que não estava instalado, e o caso parou. Agora o
+  Planejador recebe a lista de pacotes instalados e a extensão proíbe gerar o site; scripts
+  auxiliares vão em `.rascunho/`, que a trava libera.
 - Conferir que o código dos exemplos roda pediria rodar texto escrito pelo modelo. Uma verificação
   de extensão roda fora da guarda, então isso ficou de fora.
 - A interface pede a lista de arquivos protegidos. Para dizer "só `docs/` é editável", o projeto

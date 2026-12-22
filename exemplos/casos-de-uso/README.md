@@ -17,10 +17,21 @@ Cada pasta tem a extensão, o pedido, um teste com o modelo simulado numa cópia
 (`fixture/`) e `rodar_no_projeto_real.py`, que roda o mesmo roteiro no código real baixado do PyPI.
 Os testes entram no `pytest` do repositório e não usam rede.
 
-**O que ainda não foi feito:** rodar os casos com o modelo de verdade (`--real`, Claude Code
-logado no plano). Até lá, o que está provado é o encaixe: extensão, travas, portão, guarda e
-verificações funcionando em projetos reais. A qualidade do trabalho do modelo nesses pedidos ainda
-não foi medida.
+## Rodadas com o modelo de verdade (22/12/2026)
+
+Os 3 casos rodaram uma vez cada no Windows, com o Claude Code logado no plano: cerca de US$ 23 e
+metade da janela de 5 horas. Nenhum saiu como `entregue`.
+
+| Caso | Resultado | O que deu errado | Correção |
+|---|---|---|---|
+| biblioteca | com pendências (52 chamadas, US$ 13) | a função ficou certa (74 testes passam), mas o README mudou depois do pull request simulado; duas etapas "falharam" por erro de leitura da saída | ações externas só depois da revisão; saída lida em UTF-8 |
+| documentação | parou (13 chamadas, US$ 3) | o plano dependia do Sphinx, que não estava instalado; o humano automático do caso mandava parar em todo sinal | o Planejador recebe a lista de pacotes instalados; o caso proíbe gerar o site e tem pasta `.rascunho/` para scripts; o humano automático segue a recomendação |
+| dados | com pendências (45 chamadas, US$ 8) | o CSV saiu certo, mas a nota publicada dizia "nada será publicado" | o Executor escreve o texto de uma ação que espera aprovação como texto final; ações externas só depois da revisão |
+
+Depois das correções, os 3 casos voltam a entregar com o modelo simulado no código real, e o Revisor
+recebe bem menos texto: 14 mil caracteres na biblioteca (eram 30 mil) e 24 mil na documentação (eram
+100 mil, com 8 páginas cortadas). A qualidade com o modelo de verdade, depois das correções, ainda
+precisa de uma nova rodada.
 
 ## O que funcionou
 
@@ -58,19 +69,18 @@ Coisas que dá para resolver acrescentando à API, sem afrouxar nada:
    `entradas`, também na linha de comando.
 2. **Editar em vez de reescrever.** Só existe `escrever_arquivo` com o conteúdo inteiro. Em arquivos
    grandes isso é caro e arriscado. Proposta: uma ferramenta de troca de trecho, com a mesma trava.
-3. **O Revisor recebe tudo, não o que mudou.** Ele lê todos os arquivos que não são entrada, em
-   ordem alfabética, cortando em 80 mil caracteres. No Click, 8 páginas foram cortadas e a página
-   nova só entrou pela ordem do nome. Proposta: mostrar primeiro os arquivos criados e alterados,
-   com a diferença em relação ao início.
+3. ~~**O Revisor recebe tudo, não o que mudou.**~~ Feito: o núcleo guarda um retrato do início e o
+   Revisor vê só os arquivos criados e alterados (os iguais ao início são só contados).
 4. **Verificação que roda dentro da guarda.** Uma verificação de extensão roda fora da guarda, então
    não pode executar o que o modelo escreveu (por exemplo, os exemplos de código da documentação).
    Proposta: a extensão declara um script do projeto, e o núcleo o roda no processo guardado, como
    já faz com `pytest`.
-5. **Canal do terminal sem entrada.** Quando a entrada acaba, `HumanoTerminal` quebra com
-   `EOFError`. Deveria tratar como "não aprovado" e "parar", e a linha de comando deveria aceitar
-   outro canal (`--humano modulo:fabrica`).
-6. **Texto da entrega.** Ações que o humano negou aparecem em "Ações pendentes de aprovação", o que
-   parece que ainda esperam resposta. Melhor: "Ações negadas (rascunho guardado)".
+5. **Canal do terminal sem entrada.** Feito em parte: sem entrada, `HumanoTerminal` nega e para em
+   vez de quebrar. Falta a linha de comando aceitar outro canal (`--humano modulo:fabrica`).
+6. ~~**Texto da entrega.**~~ Feito: agora é "Ações negadas pelo humano (rascunho guardado)".
+7. **Feito, vindo das rodadas reais:** ações que alcançam terceiros rodam depois da revisão; saída dos
+   comandos lida em UTF-8 e `SYSTEMROOT`/`WINDIR` mantidos no Windows; o Planejador recebe os
+   pacotes instalados.
 
 ## Como foi escolhido
 

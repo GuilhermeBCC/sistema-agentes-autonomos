@@ -43,14 +43,32 @@ class HumanoTerminal:
             print("--- fim do rascunho ---")
         if i.recomendacao:
             print(f"Recomendação: {i.recomendacao}")
+        # sem terminal (entrada fechada, rodada sem ninguém olhando): o lado seguro é não aprovar e parar
         if i.tipo == "aprovacao":
-            r = input("Aprovar? [s/N] e comentário opcional: ").strip()
+            r = _ler("Aprovar? [s/N] e comentário opcional: ")
+            if r is None:
+                return RespostaHumano(SEM_RESPOSTA, aprovado=False)
             return RespostaHumano(r, aprovado=r.lower().startswith("s"))
         if i.tipo == "sinal":
-            r = input("Escreva uma instrução para seguir, ou 'parar': ").strip()
+            r = _ler("Escreva uma instrução para seguir, ou 'parar': ")
+            if r is None:
+                return RespostaHumano(SEM_RESPOSTA, parar=True)
             return RespostaHumano(r, parar=r.lower() in ("parar", "pare", "p", ""))
-        r = input("Resposta (Enter aceita a recomendação): ").strip()
+        r = _ler("Resposta (Enter aceita a recomendação): ")
+        if r is None:
+            return RespostaHumano(f"{SEM_RESPOSTA}; segui a recomendação: {i.recomendacao}" if i.recomendacao else SEM_RESPOSTA)
         return RespostaHumano(r or i.recomendacao)
+
+
+SEM_RESPOSTA = "sem resposta: a entrada do terminal acabou"
+
+
+def _ler(prompt: str) -> str | None:
+    try:
+        return input(prompt).strip()
+    except EOFError:
+        print("(sem entrada no terminal)")
+        return None
 
 
 class HumanoRoteirizado:

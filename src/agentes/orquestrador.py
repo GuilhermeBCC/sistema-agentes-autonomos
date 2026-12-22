@@ -9,7 +9,9 @@ Qualquer outra parada é defeito.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,12 +24,33 @@ from .humano import Humano, Intervencao, RespostaHumano
 from .modelo import Modelo, RecusaDoModelo, Resposta
 from .orcamento import LimitesOrcamento, Orcamento
 from .plano import FERRAMENTAS_DE_ETAPA, comando_de_verificacao_valido, esquema_plano, ordem_topologica, validar_plano
-from .porteiro import Porteiro
+from .porteiro import TRAVAS_FIXAS, Porteiro
 from .quadro import Quadro
 from .registro import Registro
 from .verificador import Verificador
 
 FERRAMENTAS_CORRECAO = ["listar_arquivos", "ler_arquivo", "escrever_arquivo", "rodar_python", "rodar_testes"]
+
+
+def _hash(p: Path) -> str:
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for bloco in iter(lambda: f.read(1 << 16), b""):
+            h.update(bloco)
+    return h.hexdigest()
+
+
+def pacotes_instalados(limite: int = 300) -> str:
+    """Nomes dos pacotes Python do ambiente do Executor (o mesmo interpretador). Sem rede, o que
+    não está aqui não pode ser instalado; o Planejador precisa saber disso antes de escolher a verificação."""
+    try:
+        from importlib.metadata import distributions
+
+        nomes = sorted({(d.metadata["Name"] or "").lower() for d in distributions()} - {""})
+    except Exception:  # metadados quebrados não podem derrubar o planejamento
+        return "(não foi possível listar)"
+    extra = f" ... e mais {len(nomes) - limite}" if len(nomes) > limite else ""
+    return ", ".join(nomes[:limite]) + extra
 
 
 class OrcamentoEsgotado(Exception):
@@ -86,6 +109,8 @@ class Orquestrador:
         if "arquivos_iniciais" not in self.quadro.dados:
             iniciais = [str(p) for p in _arquivos(self.pasta)]
             self.quadro.dados["arquivos_iniciais"] = iniciais
+            # retrato do início: o Revisor vê o que a tarefa criou ou mudou, não o projeto inteiro
+            self.quadro.dados["hashes_iniciais"] = {p: _hash(Path(p)) for p in iniciais}
             self.quadro.dados["entradas"] = [str((self.pasta / e).resolve()) for e in entradas] if entradas is not None else iniciais
             self.quadro.dados["extensoes"] = list(self.ext.nomes)
             self.quadro.salvar()
@@ -111,10 +136,15 @@ class Orquestrador:
             if self.quadro["plano"] is None:
                 if not self._planejar():
                     return self._fechar("plano_invalido", "o Planejador não produziu um plano válido em 3 tentativas")
-            status = self._executar_plano()
+            # o que alcança terceiros só roda depois que o Revisor viu a entrega: assim nada muda
+            # nos arquivos depois de publicado, enviado ou proposto
+            status = self._executar_plano(so_internas=True)
             if status:
                 return self._fechar(status[0], status[1])
             status = self._revisar()
+            if status:
+                return self._fechar(status[0], status[1])
+            status = self._executar_plano()
             if status:
                 return self._fechar(status[0], status[1])
             return self._verificacao_final()
@@ -226,6 +256,8 @@ class Orquestrador:
             f"Respostas do humano: {json.dumps(self.quadro['respostas_humano'], ensure_ascii=False)}\n\n"
             f"{self.quadro.resumo_para_modelo()}\n\nArquivos na pasta de trabalho:\n"
             + "\n".join(str(p.relative_to(self.pasta)) for p in _arquivos(self.pasta))
+            + f"\n\nAmbiente do Executor: Python {sys.version_info.major}.{sys.version_info.minor}, sem rede. "
+            f"Pacotes instalados (o que não está aqui não existe e não dá para instalar): {pacotes_instalados()}"
         )
         if motivo_replanejamento:
             msg += (
@@ -259,15 +291,35 @@ class Orquestrador:
         return False
 
     # ======================================================================
-    def _executar_plano(self) -> tuple[str, str] | None:
-        """Roda as etapas pendentes. Devolve (status, motivo) se o laço precisa parar."""
+    def _etapas_externas(self, etapas: list[dict]) -> set[str]:
+        """Etapas que alcançam terceiros (travas fixas ou ferramentas de extensão com efeito externo)
+        e as que dependem delas. Rodam depois da revisão."""
+        externas_ferr = set(TRAVAS_FIXAS) | {n for n, f in self.ext.ferramentas.items() if f.efeito == "externo"}
+        ids = {e["id"] for e in etapas if externas_ferr & set(e.get("ferramentas", []))}
+        mudou = True
+        while mudou:
+            mudou = False
+            for e in etapas:
+                if e["id"] not in ids and ids & set(e.get("depende_de", [])):
+                    ids.add(e["id"])
+                    mudou = True
+        return ids
+
+    def _executar_plano(self, so_internas: bool = False) -> tuple[str, str] | None:
+        """Roda as etapas pendentes. Devolve (status, motivo) se o laço precisa parar.
+        so_internas: deixa para depois as etapas que alcançam terceiros."""
         while True:
             plano = self.quadro["plano"]
             ordem = ordem_topologica(plano["etapas"]) or []
             por_id = {e["id"]: e for e in plano["etapas"]}
+            adiadas = self._etapas_externas(plano["etapas"]) if so_internas else set()
             st = lambda i: self.quadro["etapas"].get(i, {}).get("status", "pendente")  # noqa: E731
             proxima = next(
-                (por_id[i] for i in ordem if st(i) == "pendente" and all(st(d) == "feita" for d in por_id[i].get("depende_de", []))),
+                (
+                    por_id[i]
+                    for i in ordem
+                    if i not in adiadas and st(i) == "pendente" and all(st(d) == "feita" for d in por_id[i].get("depende_de", []))
+                ),
                 None,
             )
             if proxima is None:
@@ -389,22 +441,48 @@ class Orquestrador:
 
     # ======================================================================
     def _artefatos(self, limite_total: int = 80000) -> str:
+        """Arquivos que a tarefa criou ou mudou, os criados primeiro. Os que continuam iguais ao
+        início só são contados: num projeto grande, mostrá-los esconderia a mudança."""
         entradas = set(self.quadro["entradas"])
-        partes, total = [], 0
+        hashes = self.quadro.dados.get("hashes_iniciais")  # estados antigos não têm: mostra tudo
+        novos, alterados, iguais = [], [], 0
         for p in _arquivos(self.pasta):
             if str(p) in entradas:
                 continue
+            if hashes is not None and str(p) in hashes:
+                if hashes[str(p)] == _hash(p):
+                    iguais += 1
+                else:
+                    alterados.append(p)
+            else:
+                novos.append(p)
+        partes, total = [], 0
+        for p, rotulo in [(x, "novo") for x in novos] + [(x, "alterado") for x in alterados]:
             try:
                 conteudo = p.read_text(encoding="utf-8")
             except UnicodeDecodeError:
+                partes.append(f"### {p.relative_to(self.pasta)} ({rotulo}, binário)")
                 continue
             conteudo = conteudo[:10000]
             if total + len(conteudo) > limite_total:
-                partes.append(f"### {p.relative_to(self.pasta)} (omitido por tamanho)")
+                partes.append(f"### {p.relative_to(self.pasta)} ({rotulo}, omitido por tamanho)")
                 continue
             total += len(conteudo)
-            partes.append(f"### {p.relative_to(self.pasta)}\n```\n{conteudo}\n```")
-        return "\n\n".join(partes)
+            partes.append(f"### {p.relative_to(self.pasta)} ({rotulo})\n```\n{conteudo}\n```")
+        if iguais:
+            partes.append(f"({iguais} arquivos do projeto continuam iguais ao início e não são mostrados)")
+        return "\n\n".join(partes) or "(nenhum arquivo criado ou alterado)"
+
+    def _externas_pendentes(self) -> str:
+        plano = self.quadro["plano"]
+        ids = self._etapas_externas(plano["etapas"])
+        pend = [e for e in plano["etapas"] if e["id"] in ids and self.quadro["etapas"].get(e["id"], {}).get("status") == "pendente"]
+        if not pend:
+            return ""
+        return (
+            "\n\nEtapas que alcançam terceiros e rodam DEPOIS desta revisão (o que você aprovar é o que vai sair): "
+            + "; ".join(f"{e['id']}: {e['descricao']}" for e in pend)
+        )
 
     def _revisar(self) -> tuple[str, str] | None:
         for rodada in range(1, self.limites.rodadas_revisao + 1):
@@ -420,8 +498,9 @@ class Orquestrador:
                 f"Suposições registradas:\n" + "\n".join(f"- [{s['tema']}] {s['texto']}" for s in self.quadro["suposicoes"]) + "\n\n"
                 f"Ações que pediram aprovação e o resultado:\n"
                 + json.dumps([{"etapa": i["etapa"], "pergunta": i["pergunta"][:200], "aprovado": i["aprovado"]} for i in self.quadro["intervencoes"] if i["tipo"] == "aprovacao"], ensure_ascii=False)
-                + f"\n\nEntradas (amostra):\n{self._amostras_entradas()}\n\nEntrega (arquivos produzidos):\n{self._artefatos()}\n\n"
+                + f"\n\nEntradas (amostra):\n{self._amostras_entradas()}\n\nEntrega (arquivos criados ou alterados pela tarefa):\n{self._artefatos()}\n\n"
                 f"Evidência dos testes por etapa:\n{json.dumps(evid, ensure_ascii=False)[:20000]}"
+                + self._externas_pendentes()
             )
             rev = self._chamar_json("revisor", sistema("revisor", self.ext), [{"role": "user", "content": msg}], ESQUEMA_REVISAO)
             self.quadro["revisoes"] = self.quadro["revisoes"] + [rev]
@@ -445,7 +524,7 @@ class Orquestrador:
                 self.quadro["plano"]["etapas"].append(etapa)
                 self.quadro.etapa(etapa["id"])
             self.quadro.salvar()
-            status = self._executar_plano()
+            status = self._executar_plano(so_internas=True)
             if status:
                 return status
         return None
@@ -498,7 +577,7 @@ class Orquestrador:
         linhas += [f"- [{i['categoria']}] etapa {i['etapa'] or 'briefing'}: {i['pergunta'][:200]} -> {i['resposta']}" for i in q["intervencoes"]] or ["- nenhuma"]
         negadas = [i for i in q["intervencoes"] if i["tipo"] == "aprovacao" and not i["aprovado"]]
         if negadas:
-            linhas.append("\n## Ações pendentes de aprovação\n")
+            linhas.append("\n## Ações negadas pelo humano (rascunho guardado, pode ser aprovado depois)\n")
             linhas += [f"- etapa {i['etapa']}: {i['pergunta'][:200]} (rascunho em `rascunhos/`)" for i in negadas]
         if q["sinais"]:
             linhas.append("\n## Sinais de alerta registrados\n")

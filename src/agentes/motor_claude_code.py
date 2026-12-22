@@ -116,7 +116,7 @@ class ClaudeCodeModelo:
         # roda numa pasta vazia, para o Claude Code não carregar nada do projeto
         with tempfile.TemporaryDirectory(prefix="agentes-cc-") as vazio:
             env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}  # usa o login do plano
-            proc = subprocess.run(cmd, input=renderizar(mensagens), capture_output=True, text=True, cwd=vazio, env=env, timeout=self.timeout_s)
+            proc = subprocess.run(cmd, input=renderizar(mensagens), capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=vazio, env=env, timeout=self.timeout_s)
         try:
             dados = json.loads(proc.stdout)
         except json.JSONDecodeError:
