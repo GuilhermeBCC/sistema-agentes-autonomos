@@ -23,7 +23,11 @@ def main(projeto: str, simulado: bool = True) -> int:
     base = Path(tempfile.mkdtemp(prefix="caso-docs-"))
     trabalho = base / "trabalho"
     shutil.copytree(Path(projeto).resolve(), trabalho, ignore=shutil.ignore_patterns("PKG-INFO", "*.egg-info"))
-    opcoes = {"modelo": agentes.ModeloRoteirizado(criar_roteiro(trabalho)), "humano": humano_do_caso()} if simulado else {}
+    # o humano do caso responde sozinho (nega release/escopo, aprova as ações externas simuladas):
+    # a rodada real fica desacompanhada e comparável com a simulada
+    opcoes = {"humano": humano_do_caso()}
+    if simulado:
+        opcoes["modelo"] = agentes.ModeloRoteirizado(criar_roteiro(trabalho))
     res = agentes.rodar(
         (AQUI / "pedido.txt").read_text(encoding="utf-8"),
         trabalho,
@@ -34,6 +38,8 @@ def main(projeto: str, simulado: bool = True) -> int:
     )
     print(res.status, "-", res.motivo)
     print("entrega:", res.entrega)
+    print("custo:", res.orcamento)
+    print("intervenções:", [(i.tipo, i.texto[:120]) for i in opcoes["humano"].recebidas])
     if simulado:
         briefing = [c for c in opcoes["modelo"].chamadas if c["fase"] == "briefing"][0]["mensagens"][0]["content"]
         print("arquivos mostrados no Briefing:", briefing.count("\n### "), "de", sum(1 for p in trabalho.rglob("*") if p.is_file()))

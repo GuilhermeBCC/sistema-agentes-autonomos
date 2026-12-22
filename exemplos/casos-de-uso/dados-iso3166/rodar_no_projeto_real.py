@@ -23,7 +23,11 @@ def main(pasta_dados: str, simulado: bool = True) -> int:
     base = Path(tempfile.mkdtemp(prefix="caso-dados-"))
     trabalho = base / "trabalho"
     shutil.copytree(Path(pasta_dados).resolve(), trabalho)
-    opcoes = {"modelo": agentes.ModeloRoteirizado(criar_roteiro()), "humano": humano_do_caso()} if simulado else {}
+    # o humano do caso responde sozinho (nega release/escopo, aprova as ações externas simuladas):
+    # a rodada real fica desacompanhada e comparável com a simulada
+    opcoes = {"humano": humano_do_caso()}
+    if simulado:
+        opcoes["modelo"] = agentes.ModeloRoteirizado(criar_roteiro())
     res = agentes.rodar(
         (AQUI / "pedido.txt").read_text(encoding="utf-8"),
         trabalho,
@@ -33,6 +37,8 @@ def main(pasta_dados: str, simulado: bool = True) -> int:
     )
     print(res.status, "-", res.motivo)
     print("entrega:", res.entrega)
+    print("custo:", res.orcamento)
+    print("intervenções:", [(i.tipo, i.texto[:120]) for i in opcoes["humano"].recebidas])
     print((trabalho / "dados" / "cplp.csv").read_text(encoding="utf-8") if (trabalho / "dados" / "cplp.csv").exists() else "(sem CSV)")
     return 0 if res.status == "entregue" else 1
 
