@@ -213,7 +213,7 @@ class Orquestrador:
     def _amostras(self) -> str:
         partes = []
         for p in _arquivos(self.pasta)[:20]:
-            rel = p.relative_to(self.pasta)
+            rel = p.relative_to(self.pasta).as_posix()
             try:
                 linhas = p.read_text(encoding="utf-8").splitlines()
             except UnicodeDecodeError:
@@ -255,7 +255,7 @@ class Orquestrador:
             f"Briefing:\n{json.dumps(self.quadro['briefing'], ensure_ascii=False, indent=2)}\n\n"
             f"Respostas do humano: {json.dumps(self.quadro['respostas_humano'], ensure_ascii=False)}\n\n"
             f"{self.quadro.resumo_para_modelo()}\n\nArquivos na pasta de trabalho:\n"
-            + "\n".join(str(p.relative_to(self.pasta)) for p in _arquivos(self.pasta))
+            + "\n".join(p.relative_to(self.pasta).as_posix() for p in _arquivos(self.pasta))
             + f"\n\nAmbiente do Executor: Python {sys.version_info.major}.{sys.version_info.minor}, sem rede. "
             f"Pacotes instalados (o que não está aqui não existe e não dá para instalar): {pacotes_instalados()}"
         )
@@ -391,7 +391,7 @@ class Orquestrador:
 
     def _executor(self, etapa: dict, feedback: str, tentativa: int) -> tuple[str, str]:
         listagem = "\n".join(
-            f"{p.relative_to(self.pasta)}{' [entrada, somente leitura]' if self.amb.protegido(p) else ''}" for p in _arquivos(self.pasta)
+            f"{p.relative_to(self.pasta).as_posix()}{' [entrada, somente leitura]' if self.amb.protegido(p) else ''}" for p in _arquivos(self.pasta)
         )
         texto = (
             f"{self.quadro.resumo_para_modelo()}\n\n"
@@ -461,14 +461,14 @@ class Orquestrador:
             try:
                 conteudo = p.read_text(encoding="utf-8")
             except UnicodeDecodeError:
-                partes.append(f"### {p.relative_to(self.pasta)} ({rotulo}, binário)")
+                partes.append(f"### {p.relative_to(self.pasta).as_posix()} ({rotulo}, binário)")
                 continue
             conteudo = conteudo[:10000]
             if total + len(conteudo) > limite_total:
-                partes.append(f"### {p.relative_to(self.pasta)} ({rotulo}, omitido por tamanho)")
+                partes.append(f"### {p.relative_to(self.pasta).as_posix()} ({rotulo}, omitido por tamanho)")
                 continue
             total += len(conteudo)
-            partes.append(f"### {p.relative_to(self.pasta)} ({rotulo})\n```\n{conteudo}\n```")
+            partes.append(f"### {p.relative_to(self.pasta).as_posix()} ({rotulo})\n```\n{conteudo}\n```")
         if iguais:
             partes.append(f"({iguais} arquivos do projeto continuam iguais ao início e não são mostrados)")
         return "\n\n".join(partes) or "(nenhum arquivo criado ou alterado)"

@@ -266,7 +266,7 @@ class Caixa:
             if any(parte.startswith(".") or parte == "__pycache__" for parte in rel.parts):
                 continue
             if p.is_file():
-                itens.append(f"{rel} ({p.stat().st_size} bytes){' [entrada, somente leitura]' if self.amb.protegido(p) else ''}")
+                itens.append(f"{rel.as_posix()} ({p.stat().st_size} bytes){' [entrada, somente leitura]' if self.amb.protegido(p) else ''}")
             if len(itens) >= 300:
                 break
         return ResultadoFerramenta("\n".join(itens) or "(vazio)")
@@ -292,7 +292,7 @@ class Caixa:
             return ResultadoFerramenta("arquivos de entrada são somente leitura; escreva uma cópia com outro nome", erro=True)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(e["conteudo"], encoding="utf-8")
-        return ResultadoFerramenta(f"escrito: {p.relative_to(self.amb.pasta)} ({len(e['conteudo'])} caracteres)")
+        return ResultadoFerramenta(f"escrito: {p.relative_to(self.amb.pasta).as_posix()} ({len(e['conteudo'])} caracteres)")
 
     def _t_rodar_python(self, e: dict, etapa: dict) -> ResultadoFerramenta:
         r = self.amb.rodar_python(list(e["argumentos"]), e.get("entrada"))

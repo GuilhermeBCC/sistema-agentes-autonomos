@@ -211,6 +211,7 @@ def _cliente(msg, capturado):
 
 
 def test_claude_modelo_monta_a_chamada():
+    pytest.importorskip("anthropic")  # motor "api" é opcional: pip install "sistema-agentes[api]"
     msg = SimpleNamespace(
         stop_reason="tool_use",
         model="claude-opus-5-5",
@@ -233,6 +234,7 @@ def test_claude_modelo_monta_a_chamada():
 
 
 def test_claude_modelo_recusa_vira_excecao():
+    pytest.importorskip("anthropic")  # motor "api" é opcional: pip install "sistema-agentes[api]"
     msg = SimpleNamespace(stop_reason="refusal", stop_details=SimpleNamespace(category="cyber"), content=[], usage=None)
     with pytest.raises(RecusaDoModelo):
         ClaudeModelo(cliente=_cliente(msg, {})).responder(fase="x", sistema="s", mensagens=[])

@@ -19,6 +19,8 @@ print(open(os.environ["FALSO_SAIDA"]).read())
 
 @pytest.fixture
 def falso(tmp_path, monkeypatch):
+    if os.name == "nt":
+        pytest.skip("o claude falso é um script com shebang, que o Windows não executa")
     exe = tmp_path / "claude"
     exe.write_text(FALSO.format(py=sys.executable))
     exe.chmod(exe.stat().st_mode | stat.S_IEXEC)

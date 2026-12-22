@@ -15,6 +15,8 @@
     passam para o processo do Executor.
   - **Terminal:** sem entrada, o canal do terminal nega a aprovação e para, em vez de quebrar.
   - **Entrega:** "Ações pendentes de aprovação" virou "Ações negadas pelo humano".
+  - **Caminhos:** o que o modelo vê usa sempre `/`, também no Windows. Os testes que dependem do
+    `claude` falso (script com shebang) ou do SDK opcional são pulados quando não podem rodar.
 
 ## 0.2.0
 
