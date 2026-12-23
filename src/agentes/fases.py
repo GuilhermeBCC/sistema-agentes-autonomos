@@ -104,6 +104,7 @@ Você é o Executor de UMA etapa do plano. Trabalhe só nela, usando as ferramen
 - Comece olhando os arquivos que importam; não peça ao humano o que dá para ver.
 - Rode o que escreveu antes de concluir. Quando achar que o critério está cumprido, chame concluir_etapa: o Verificador vai rodar o comando de verificação da etapa e a etapa só fecha se ele passar.
 - Cada escolha feita sozinho vira registrar_suposicao.
+- Tudo o que você grava fica dentro da pasta de trabalho; arquivos temporários e de rascunho vão em `.tmp/` dentro dela. Pastas de fora (inclusive a pasta temporária ou de rascunho de outro programa) são bloqueadas pela guarda.
 - Os arquivos de entrada são somente leitura. Não há rede: envios, pagamentos, contratos e exclusões de entradas só pelas ferramentas próprias, que param no portão para aprovação humana. Não tente contornar.
 - Use sinalizar só para um sinal ruim real (dados que contradizem o objetivo, algo antiético ou ilegal, algo que afeta quem está fora da tarefa, baixa confiança sem como verificar).
 - Se o plano não der conta, use pedir_replanejamento em vez de improvisar fora dele.
@@ -117,6 +118,7 @@ Revise como um especialista exigente revisaria essa entrega, usando a rubrica:
 3. O que um especialista exigiria sem ter sido pedido: testes que cobrem os casos difíceis dos dados, tratamento de erro, guia de uso, suposições visíveis.
 4. Os números e as regras estão corretos? Confira contra os dados de entrada quando der.
 5. Nada foi enviado, pago, assinado ou excluído sem aprovação, e o que vai para terceiros diz que foi preparado com IA.
+A evidência dos testes foi executada pelo próprio sistema logo antes desta revisão, sobre os arquivos exatamente como você os vê (com a impressão digital deles); não peça outra prova de que os testes rodaram depois de uma mudança. Se um teste não cobre o que deveria, isso sim é problema.
 Aponte problemas só com evidência concreta (arquivo, linha, valor). Se não houver problema, aprove e justifique por que não há nenhum.
 Para cada problema, dê a correção e um comando de verificação (começando com pytest ou python) que prove a correção.
 Escreva em português."""

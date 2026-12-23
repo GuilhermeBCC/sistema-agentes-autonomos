@@ -40,6 +40,20 @@ def _hash(p: Path) -> str:
     return h.hexdigest()
 
 
+def impressao_digital(pasta: Path) -> str:
+    """SHA-256 dos arquivos da pasta (caminho e conteúdo): prova sobre qual estado um teste rodou."""
+    h = hashlib.sha256()
+    for p in _arquivos(pasta):
+        h.update(p.relative_to(pasta).as_posix().encode("utf-8") + b"\0" + _hash(p).encode("ascii") + b"\n")
+    return h.hexdigest()
+
+
+def resumo_da_saida(saida: str) -> str:
+    """A última linha com conteúdo (no pytest, "50 passed in 1.2s")."""
+    linhas = [l.strip() for l in (saida or "").splitlines() if l.strip() and not l.strip().startswith("[stderr]")]
+    return linhas[-1][:200] if linhas else "(sem saída)"
+
+
 def pacotes_instalados(limite: int = 300) -> str:
     """Nomes dos pacotes Python do ambiente do Executor (o mesmo interpretador). Sem rede, o que
     não está aqui não pode ser instalado; o Planejador precisa saber disso antes de escolher a verificação."""
@@ -487,9 +501,12 @@ class Orquestrador:
     def _revisar(self) -> tuple[str, str] | None:
         for rodada in range(1, self.limites.rodadas_revisao + 1):
             self.quadro["fase"] = f"revisao:{rodada}"
+            prova = self._regressao(f"prova_para_revisao:{rodada}")
             evid = {
-                e["id"]: {k: v for k, v in (self.quadro["etapas"].get(e["id"], {}).get("evidencia") or {}).items() if k in ("comando", "passou", "saida")}
-                for e in self.quadro["plano"]["etapas"]
+                "rodou_em": prova["quando"],
+                "impressao_digital_dos_arquivos": prova["impressao_digital"],
+                "observacao": "o sistema rodou estes comandos agora, sobre os arquivos exatamente como aparecem acima",
+                "verificacoes": [{k: i[k] for k in ("etapa", "comando", "passou", "saida")} for i in prova["verificacoes"]],
             }
             b = self.quadro["briefing"]
             msg = (
@@ -499,7 +516,7 @@ class Orquestrador:
                 f"Ações que pediram aprovação e o resultado:\n"
                 + json.dumps([{"etapa": i["etapa"], "pergunta": i["pergunta"][:200], "aprovado": i["aprovado"]} for i in self.quadro["intervencoes"] if i["tipo"] == "aprovacao"], ensure_ascii=False)
                 + f"\n\nEntradas (amostra):\n{self._amostras_entradas()}\n\nEntrega (arquivos criados ou alterados pela tarefa):\n{self._artefatos()}\n\n"
-                f"Evidência dos testes por etapa:\n{json.dumps(evid, ensure_ascii=False)[:20000]}"
+                f"Evidência dos testes, executada agora no estado atual:\n{json.dumps(evid, ensure_ascii=False)[:20000]}"
                 + self._externas_pendentes()
             )
             rev = self._chamar_json("revisor", sistema("revisor", self.ext), [{"role": "user", "content": msg}], ESQUEMA_REVISAO)
@@ -539,17 +556,36 @@ class Orquestrador:
                 continue
         return "\n".join(partes)
 
-    def _verificacao_final(self) -> Resultado:
-        """Regressão: todas as verificações das etapas feitas rodam de novo no estado final."""
-        self.quadro["fase"] = "verificacao_final"
-        falhas = []
+    def _regressao(self, momento: str) -> dict:
+        """Roda de novo as verificações de todas as etapas feitas, no estado atual dos arquivos, e
+        devolve a prova: quando rodou, sobre qual impressão digital dos arquivos, e o resultado de cada
+        comando. É o que o Revisor vê e o que vai para a entrega: uma evidência antiga, de antes de uma
+        etapa posterior mudar os arquivos, não prova nada sobre o estado entregue."""
+        itens = []
         for etapa in self.quadro["plano"]["etapas"]:
             if self.quadro["etapas"].get(etapa["id"], {}).get("status") != "feita":
                 continue
             ev = self.verificador.verificar(etapa["verificacao"])
-            self.registro.evento("verificacao_final", etapa=etapa["id"], **ev.como_dict())
-            if not ev.passou:
-                falhas.append(f"{etapa['id']}: {ev.motivo}")
+            self.registro.evento(momento, etapa=etapa["id"], **ev.como_dict())
+            itens.append({"etapa": etapa["id"], "comando": ev.comando, "passou": ev.passou, "motivo": ev.motivo,
+                          "resumo": resumo_da_saida(ev.saida), "saida": ev.saida[-2500:]})
+        prova = {
+            "momento": momento,
+            "quando": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "impressao_digital": impressao_digital(self.pasta),
+            "verificacoes": itens,
+        }
+        self.registro.evento("prova", **{k: v for k, v in prova.items() if k != "verificacoes"},
+                             resultados=[{k: i[k] for k in ("etapa", "comando", "passou", "resumo")} for i in itens])
+        return prova
+
+    def _verificacao_final(self) -> Resultado:
+        """Regressão: todas as verificações das etapas feitas rodam de novo no estado final."""
+        self.quadro["fase"] = "verificacao_final"
+        prova = self._regressao("verificacao_final")
+        self.quadro.dados["prova_final"] = {**prova, "verificacoes": [{k: v for k, v in i.items() if k != "saida"} for i in prova["verificacoes"]]}
+        self.quadro.salvar()
+        falhas = [f"{i['etapa']}: {i['motivo']}" for i in prova["verificacoes"] if not i["passou"]]
         pendentes_revisao = [p for p in (self.quadro["revisoes"][-1:] or [{}])[0].get("problemas", []) if p.get("gravidade") in ("alta", "media")]
         if falhas or pendentes_revisao:
             motivo = "; ".join(falhas + [f"revisor: {p['descricao']}" for p in pendentes_revisao])
@@ -571,6 +607,10 @@ class Orquestrador:
             info = q["etapas"].get(e["id"], {})
             ev = info.get("evidencia") or {}
             linhas.append(f"- **{e['id']}** ({info.get('status', 'pendente')}, {info.get('tentativas', 0)} tentativa(s)): {e['descricao']}  \n  verificação: `{e['verificacao']}` -> {'passou' if ev.get('passou') else 'não passou'}")
+        prova = q.dados.get("prova_final")
+        if prova:
+            linhas.append(f"\n## Prova da verificação final\n\nRodou em {prova['quando']}, sobre os arquivos com impressão digital `{prova['impressao_digital']}` (SHA-256 de caminhos e conteúdos da pasta de trabalho).\n")
+            linhas += [f"- `{i['comando']}` ({i['etapa']}): {'passou' if i['passou'] else 'NÃO passou'} — {i['resumo']}" for i in prova["verificacoes"]] or ["- nenhuma etapa feita para verificar"]
         linhas.append("\n## Suposições (escolhas feitas sem perguntar)\n")
         linhas += [f"- [{s['tema']}] {s['texto']} _(origem: {s['origem']})_" for s in q["suposicoes"]] or ["- nenhuma"]
         linhas.append("\n## Intervenções do humano\n")

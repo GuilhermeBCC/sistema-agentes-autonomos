@@ -51,8 +51,11 @@ class Ambiente:
             "PYTHONPATH": os.pathsep.join([str(GUARDA_DIR), str(self.pasta)]),
             "AGENTES_PASTA_TRABALHO": str(self.pasta),
             "AGENTES_PROTEGIDOS": json.dumps(self.protegidos),
-            # no Windows, o Python não inicia sem estas (sockets locais, aleatoriedade, caminhos do sistema)
-            **{k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR") if k in os.environ},
+            # no Windows, o Python não inicia sem estas (sockets locais, aleatoriedade, caminhos do
+            # sistema): sem SYSTEMROOT o Winsock não sobe (WinError 10106) e `import asyncio` quebra
+            **{k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "SystemDrive", "COMSPEC", "PATHEXT") if k in os.environ},
+            # o Windows procura a pasta temporária em TEMP e TMP: também dentro da pasta de trabalho
+            **({"TEMP": str(tmp), "TMP": str(tmp)} if os.name == "nt" else {}),
         }
 
     def dentro(self, caminho: str | Path) -> Path | None:

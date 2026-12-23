@@ -109,12 +109,17 @@ class ClaudeCodeModelo:
             "--setting-sources", "",
             "--strict-mcp-config",
             "--no-session-persistence",
-            "--system-prompt", sistema_total,
         ]
         if esquema_saida is not None:
             cmd += ["--json-schema", json.dumps(esquema_saida, ensure_ascii=False)]
         # roda numa pasta vazia, para o Claude Code não carregar nada do projeto
         with tempfile.TemporaryDirectory(prefix="agentes-cc-") as vazio:
+            # as instruções vão por arquivo: no Windows a linha de comando inteira tem um limite de
+            # 32.767 caracteres, e as do Executor com a lista de ferramentas passam disso
+            arq_sistema = os.path.join(vazio, "sistema.md")
+            with open(arq_sistema, "w", encoding="utf-8") as f:
+                f.write(sistema_total)
+            cmd += ["--system-prompt-file", arq_sistema]
             env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}  # usa o login do plano
             proc = subprocess.run(cmd, input=renderizar(mensagens), capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=vazio, env=env, timeout=self.timeout_s)
         try:

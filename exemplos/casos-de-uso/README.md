@@ -33,6 +33,21 @@ recebe bem menos texto: 14 mil caracteres na biblioteca (eram 30 mil) e 24 mil n
 100 mil, com 8 páginas cortadas). A qualidade com o modelo de verdade, depois das correções, ainda
 precisa de uma nova rodada.
 
+## Rodada de confirmação (22/12/2026, noite)
+
+Os 3 casos rodaram de novo no Windows, com as correções acima: cerca de US$ 30 e a janela de 5 horas
+de 5% para 68%. Os três entregaram o que foi pedido, mas só o de dados saiu como `entregue`.
+
+| Caso | Resultado | O que deu errado | Correção |
+|---|---|---|---|
+| biblioteca | com pendências (58 chamadas, US$ 11,80) | o Revisor não achou prova de que os testes rodaram depois que foram traduzidos (numa cópia, 50 testes e 92 subtestes passam); o Executor tentou gravar na pasta temporária de outro programa | antes de cada revisão o sistema roda as verificações de novo e entrega a prova ao Revisor, com hora e impressão digital dos arquivos; a entrega registra a prova final; o Executor sabe que temporários vão em `.tmp/` |
+| documentação | com pendências (60 chamadas, US$ 11,54) | a guarda bloqueava o ctypes no Windows, então `import click` falhava e os exemplos nunca rodaram (numa cópia fora da guarda, os 14 testes gerados passam); o humano automático repetia "siga a recomendação" quando ela era um passo manual | a guarda libera só as funções de console da kernel32/shell32 que o Click e o colorama usam; o humano automático diz que ninguém acompanha a rodada e manda seguir sem o passo manual, registrando o que não deu para verificar |
+| dados | entregue (41 chamadas, US$ 6,28) | nada | — |
+
+O build do Sphinx continua fora do caso: não está instalado no ambiente do Executor e o caso proíbe
+gerar o site. A prova de que os testes rodaram depois destas correções está em
+[`avaliacao/provas/2026-12-23-testes.md`](../../avaliacao/provas/2026-12-23-testes.md).
+
 ## O que funcionou
 
 - **Instalação pela tag** num ambiente limpo, sem copiar o núcleo.

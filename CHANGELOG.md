@@ -17,6 +17,28 @@
   - **Entrega:** "Ações pendentes de aprovação" virou "Ações negadas pelo humano".
   - **Caminhos:** o que o modelo vê usa sempre `/`, também no Windows. Os testes que dependem do
     `claude` falso (script com shebang) ou do SDK opcional são pulados quando não podem rodar.
+- Correções vindas da rodada de confirmação (22/12, noite):
+  - **Prova dos testes:** antes de cada revisão, o sistema roda de novo as verificações de todas as
+    etapas feitas, no estado atual, e o Revisor recebe essa prova com a hora e a impressão digital
+    (SHA-256) dos arquivos. Antes ele via a evidência de quando cada etapa fechou, que ficava velha
+    quando uma etapa posterior mudava os arquivos. A entrega ganhou a seção "Prova da verificação
+    final", e o quadro guarda `prova_final`.
+  - **Guarda no Windows:** libera só o que o colorama (do pytest) e o Click usam por ctypes: a
+    kernel32 e a shell32 pelo nome curto e uma lista fechada de funções de console. Outras DLLs,
+    DLL por caminho, outras funções e memória crua continuam bloqueadas. Aceita `NUL` como destino
+    de escrita, compara caminhos sem diferenciar maiúsculas e bloqueia `os.startfile` e escrita no
+    registro.
+  - **Furo fechado no Windows:** o `subprocess` entrega a linha de comando como texto; a guarda agora
+    a divide como o Windows faz, então `python -I` e programas que não são Python voltam a ser
+    barrados. `_winapi.CreateProcess` e `_winapi.CreateFile` passam pelas mesmas regras. Em todo
+    sistema, as opções do interpretador são lidas antes do script: `-Ic` ou `-sE` juntas também são
+    barradas, e um `-s` do próprio pytest (`python -m pytest -s`) deixa de ser confundido com o do Python.
+  - **Motor Claude Code:** as instruções vão por arquivo (`--system-prompt-file`), porque no Windows
+    a linha de comando tem limite de 32.767 caracteres.
+  - **Executor:** `SystemDrive`, `COMSPEC` e `PATHEXT` também passam no Windows, e `TEMP`/`TMP`
+    apontam para `.tmp/` da pasta de trabalho; as instruções dizem que temporários vão em `.tmp/`.
+  - **Testes portáveis:** arquivos lidos e gravados em UTF-8 nos testes e caminhos com `/` na
+    extensão da documentação.
 
 ## 0.2.0
 

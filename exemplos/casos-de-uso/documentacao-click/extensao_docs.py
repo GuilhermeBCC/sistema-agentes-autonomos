@@ -39,7 +39,7 @@ def entradas_fora_de(pasta: str | Path, *editaveis: str) -> list[str]:
         if not p.is_file() or any(x.startswith(".") for x in rel.parts):
             continue
         if not any(rel.parts[: len(Path(e).parts)] == Path(e).parts for e in editaveis):
-            saida.append(str(rel))
+            saida.append(rel.as_posix())
     return saida
 
 

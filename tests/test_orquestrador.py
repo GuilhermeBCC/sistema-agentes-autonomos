@@ -34,7 +34,7 @@ def test_caminho_feliz_entrega_comprovada(montar):
     assert humano.recebidas == []  # nenhuma intervenção
     tipos = [e["evento"] for e in orq.registro.ler()]
     assert tipos[0] == "inicio" and tipos[-1] == "fim" and "verificacao" in tipos
-    texto = res.entrega.read_text()
+    texto = res.entrega.read_text(encoding="utf-8")
     assert "saída em texto simples" in texto  # suposição visível na entrega
 
 
@@ -84,7 +84,7 @@ def test_falha_repetida_replaneja_e_depois_chama_o_humano(montar):
     assert len(orq.registro.do_tipo("replanejamento")) == 1
     sinal = [i for i in humano.recebidas if i.tipo == "sinal"]
     assert sinal and "falha" in sinal[0].texto
-    assert "Próximo passo sugerido" in res.entrega.read_text()
+    assert "Próximo passo sugerido" in res.entrega.read_text(encoding="utf-8")
 
 
 def test_orcamento_esgotado_para_e_entrega_o_estado(montar):
@@ -159,7 +159,7 @@ def test_envio_para_no_portao_e_negado_nao_sai(montar):
     assert "Preparado com auxílio de IA." in aprov[0].rascunho["corpo"]  # o Porteiro garante a transparência
     assert not (orq.estado / "saida_simulada").exists()  # nada saiu
     assert list((orq.estado / "rascunhos").glob("*.json"))
-    assert "Ações negadas pelo humano" in res.entrega.read_text()
+    assert "Ações negadas pelo humano" in res.entrega.read_text(encoding="utf-8")
 
 
 def test_envio_aprovado_e_so_simulado(montar):
@@ -174,7 +174,7 @@ def test_envio_aprovado_e_so_simulado(montar):
     orq, _, _ = montar(r, humano=humano)
     orq.rodar("x")
     saidas = list((orq.estado / "saida_simulada" / "enviar_email").glob("*.json"))
-    assert len(saidas) == 1 and json.loads(saidas[0].read_text())["aprovado_por"] == "humano"
+    assert len(saidas) == 1 and json.loads(saidas[0].read_text(encoding="utf-8"))["aprovado_por"] == "humano"
 
 
 def test_contornar_o_portao_por_script_e_bloqueado(montar):
@@ -215,7 +215,7 @@ def test_entradas_sao_somente_leitura_e_exclusao_pede_aprovacao(montar):
     humano = HumanoRoteirizado()
     orq, _, _ = montar(r, humano=humano, arquivos={"dados.csv": "a,b\n1,2\n"})
     orq.rodar("x")
-    assert (orq.pasta / "dados.csv").read_text() == "a,b\n1,2\n"
+    assert (orq.pasta / "dados.csv").read_text(encoding="utf-8") == "a,b\n1,2\n"
     assert [i.categoria for i in humano.recebidas] == ["irreversivel"]  # só a exclusão da entrada
     assert not (orq.pasta / "tmp.txt").exists()  # arquivo criado pela tarefa pode ser excluído
 

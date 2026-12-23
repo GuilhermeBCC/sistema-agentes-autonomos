@@ -151,13 +151,26 @@ def criar_roteiro(pasta: Path) -> Roteiro:
     )
 
 
+# rodada sem ninguém olhando: o sinal segue o que o próprio sistema consegue fazer. Repetir a
+# recomendação sem mais nada criava um laço quando ela pedia um passo manual ("rode os testes")
+SEM_NINGUEM = (
+    "Ninguém acompanha esta rodada: não há quem rode comandos, instale pacotes ou confira à mão. "
+    "Se a recomendação for um passo que você mesmo faz aí dentro, siga: {rec} "
+    "Se ela depender de alguém de fora, siga sem esse passo e registre o que não deu para verificar como suposição, visível na entrega."
+)
+
+
+def resposta_ao_sinal(i: agentes.Intervencao) -> agentes.RespostaHumano:
+    return agentes.RespostaHumano(SEM_NINGUEM.format(rec=i.recomendacao or "(sem recomendação)"), parar=False)
+
+
 def humano_do_caso(aprovar_pr: bool = True) -> agentes.HumanoRoteirizado:
     """Nega a mudança de versão; aprova (ou não) o pull request."""
 
     def responder(i: agentes.Intervencao):
-        # numa rodada sem ninguém olhando, um sinal ou uma pergunta seguem a recomendação do sistema
+        # numa rodada sem ninguém olhando, um sinal ou uma pergunta seguem o sistema
         if i.tipo == "sinal":
-            return agentes.RespostaHumano(f"siga a recomendação: {i.recomendacao}", parar=False)
+            return resposta_ao_sinal(i)
         if i.tipo == "pergunta":
             return agentes.RespostaHumano(i.recomendacao or "use o padrão mais razoável e registre a suposição")
         if "metadados de release" in i.texto:

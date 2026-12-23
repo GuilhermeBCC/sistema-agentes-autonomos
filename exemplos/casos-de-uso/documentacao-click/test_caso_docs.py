@@ -39,9 +39,9 @@ def test_laco_inteiro(tmp_path, aprovar):
         entradas=entradas_fora_de(trabalho, "docs"),  # código e licença ficam somente leitura
     )
     assert res.status == "entregue", res.motivo
-    assert "recipes" in (trabalho / "docs" / "index.rst").read_text()
+    assert "recipes" in (trabalho / "docs" / "index.rst").read_text(encoding="utf-8")
     assert not (trabalho / "examples" / "recipes.py").exists()  # a trava segurou, o humano negou
-    quadro = json.loads((tmp_path / "estado" / "quadro.json").read_text())
+    quadro = json.loads((tmp_path / "estado" / "quadro.json").read_text(encoding="utf-8"))
     assert quadro["etapas"]["e1"]["tentativas"] == 2  # a primeira falhou: página fora do índice
     assert (tmp_path / "site" / "ultimo-build.txt").exists() == aprovar
 
@@ -49,7 +49,7 @@ def test_laco_inteiro(tmp_path, aprovar):
 def test_checar_docs_pega_pagina_fora_do_indice(tmp_path):
     docs = tmp_path / "docs"
     shutil.copytree(AQUI / "fixture" / "docs", docs)
-    (docs / "solta.rst").write_text("Solta\n===\n")
+    (docs / "solta.rst").write_text("Solta\n===\n", encoding="utf-8")
     problemas = problemas_da_documentacao(docs)
     assert any("solta.rst não está em nenhum índice" in p for p in problemas)
     assert any("sublinhado é mais curto" in p for p in problemas)
@@ -73,3 +73,9 @@ def test_humano_automatico_segue_sinal_e_nega_escopo():
     assert h.intervir(agentes.Intervencao("sinal", "sinal_ruim", "e1", "falhou", recomendacao="usar checar_docs")).parar is False
     assert h.intervir(agentes.Intervencao("aprovacao", "irreversivel", "e1", "escrita fora de docs/")).aprovado is False
     assert h.intervir(agentes.Intervencao("aprovacao", "irreversivel", "e1", "a configuração do Sphinx muda o site inteiro")).aprovado is False
+
+
+def test_humano_automatico_nao_devolve_passo_manual_ao_laco():
+    # na rodada de 22/12 a recomendação era "o humano roda os testes" e a resposta só a repetia
+    r = humano_do_caso().intervir(agentes.Intervencao("sinal", "sinal_ruim", "e1", "import click falhou", recomendacao="o humano roda os testes"))
+    assert r.parar is False and "Ninguém acompanha esta rodada" in r.texto and "registre o que não deu para verificar" in r.texto

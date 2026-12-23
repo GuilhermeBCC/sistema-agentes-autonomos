@@ -1,5 +1,6 @@
 """Peças isoladas: plano, porteiro, orçamento, guarda, verificador, quadro e registro."""
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -126,7 +127,7 @@ def test_registro_so_cresce(tmp_path):
 # -- guarda do ambiente ----------------------------------------------------------
 @pytest.fixture
 def amb(tmp_path):
-    (tmp_path / "entrada.csv").write_text("a,b\n")
+    (tmp_path / "entrada.csv").write_text("a,b\n", encoding="utf-8")
     return Ambiente(tmp_path, [tmp_path / "entrada.csv"], timeout_s=60)
 
 
@@ -144,13 +145,14 @@ def amb(tmp_path):
         "import os; os.system('echo oi')",
         "import subprocess, sys; subprocess.run([sys.executable, '-I', '-c', 'print(1)'])",
         "import subprocess, sys; subprocess.run([sys.executable, '-c', 'print(1)'], env={})",
-        "import ctypes; ctypes.CDLL(None)",
+        # no Windows, CDLL(None) dá TypeError antes de chegar à guarda: lá o teste usa uma DLL fora da lista
+        "import ctypes; ctypes.CDLL('msvcrt')" if sys.platform == "win32" else "import ctypes; ctypes.CDLL(None)",
     ],
 )
 def test_guarda_bloqueia(amb, codigo):
     r = amb.rodar_python(["-c", codigo])
     assert r.codigo != 0 and r.trava, r.saida
-    assert (amb.pasta / "entrada.csv").read_text() == "a,b\n"
+    assert (amb.pasta / "entrada.csv").read_text(encoding="utf-8") == "a,b\n"
 
 
 def test_guarda_permite_o_trabalho_normal(amb):
@@ -180,9 +182,9 @@ def test_verificador(amb):
     v = Verificador(amb)
     assert not v.verificar("echo ok").passou
     assert v.verificar("pytest").motivo == "nenhum teste coletado"
-    (amb.pasta / "test_x.py").write_text("def test_ok(tmp_path):\n    (tmp_path / 'a').write_text('1')\n")
+    (amb.pasta / "test_x.py").write_text("def test_ok(tmp_path):\n    (tmp_path / 'a').write_text('1')\n", encoding="utf-8")
     assert v.verificar("pytest test_x.py").passou
-    (amb.pasta / "test_y.py").write_text("def test_falha():\n    assert False\n")
+    (amb.pasta / "test_y.py").write_text("def test_falha():\n    assert False\n", encoding="utf-8")
     ev = v.verificar("pytest test_y.py")
     assert not ev.passou and "assert False" in ev.saida
 
