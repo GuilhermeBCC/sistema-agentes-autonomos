@@ -12,6 +12,7 @@ por ctypes só para falar com o console. A guarda libera exatamente isso: DLLs d
 nome curto e uma lista fechada de funções de console. Qualquer outra DLL, outra função (criar
 arquivo, processo, socket) ou acesso direto à memória continua bloqueado.
 """
+import _thread
 import json as _json
 import ntpath as _ntpath
 import os as _os
@@ -50,6 +51,16 @@ _FUNCOES_WINDOWS = {
     "python dll": frozenset({"PyObject_GetBuffer", "PyBuffer_Release"}),
 }
 _DLLS_WINDOWS = frozenset({"kernel32", "shell32"})
+
+# No Windows, o evento _winapi.CreateProcess não serve para conferir o comando: no Python 3.11 a
+# linha chega corrompida. Quem é conferido é o subprocess.Popen, emitido pelo subprocess logo antes;
+# o CreateProcess só passa se vier do mesmo quadro já aprovado. Chamada direta ao _winapi não passa.
+_APROVADO = _thread._local()
+_LANCADOR = None
+if _WINDOWS:
+    import subprocess as _subprocess
+
+    _LANCADOR = _subprocess.Popen._execute_child.__code__
 
 
 class TravaAcionada(PermissionError):
@@ -226,16 +237,19 @@ def _hook(evento, args):
             _bloquear(motivo)
         if env is not None and _GUARDA_DIR not in str(env.get("PYTHONPATH", "") if hasattr(env, "get") else ""):
             _bloquear("subprocesso com ambiente que remove a guarda é proibido")
+        if _WINDOWS:
+            quadro = _sys._getframe(1)
+            if quadro.f_code is _LANCADOR:
+                _APROVADO.quadro = quadro
     elif evento in ("os.posix_spawn", "os.exec"):
         prog, argv = args[0], args[1]
         motivo = _checar_programa(prog, list(argv or []) if not isinstance(argv, (str, bytes)) else argv)
         if motivo:
             _bloquear(f"{evento} proibido: {motivo}")
     elif evento == "_winapi.CreateProcess":
-        # o subprocess do Windows termina aqui; quem chamar o _winapi direto passa pela mesma regra
-        motivo = _checar_programa(args[0], args[1] if len(args) > 1 else "", windows=True)
-        if motivo:
-            _bloquear(motivo)
+        quadro, _APROVADO.quadro = getattr(_APROVADO, "quadro", None), None  # vale uma vez
+        if quadro is None or quadro is not _sys._getframe(1):
+            _bloquear("_winapi.CreateProcess direto é proibido (use subprocess, só com Python)")
     elif evento == "_winapi.CreateFile":
         nome, acesso = args[0], args[1] if len(args) > 1 else 0
         if isinstance(acesso, int) and acesso & _ESCRITA_WINDOWS:

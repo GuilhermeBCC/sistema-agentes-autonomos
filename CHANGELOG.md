@@ -2,6 +2,9 @@
 
 ## Ainda não lançado
 
+- **Guarda no Windows:** subprocessos Python voltam a rodar no Python 3.11, em que o evento
+  `_winapi.CreateProcess` entrega a linha de comando corrompida. A conferência fica no evento
+  `subprocess.Popen`, e a chamada direta a `_winapi.CreateProcess` passa a ser sempre bloqueada.
 - Casos de uso em `exemplos/casos-de-uso/`: uma biblioteca (python-slugify), uma documentação
   Sphinx (Click) e um repositório de dados (ISO 3166-1) incorporando a v0.2.0 com extensões
   próprias, testados com o modelo simulado. O README da pasta lista o que faltou na interface.

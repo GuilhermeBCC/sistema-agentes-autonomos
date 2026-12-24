@@ -4,11 +4,13 @@ O arquivo da guarda é importado com outro nome: assim o gancho de auditoria nã
 no processo dos testes, e as funções de decisão são chamadas com windows=True.
 """
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
 
 import agentes
+from agentes.ambiente import Ambiente
 
 ARQ = Path(agentes.__file__).parent / "guarda" / "sitecustomize.py"
 
@@ -114,3 +116,37 @@ def test_flags_juntas_que_desligam_a_guarda(g, args):
 @pytest.mark.parametrize("args", [["-c", "print('-I')"], ["x.py", "-I"], ["-m", "pytest", "-s"], ["-u", "-X", "utf8", "-c", "pass"], ["-B", "-m", "pytest"]])
 def test_flags_normais_passam(g, args):
     assert not g._desliga_a_guarda(args)
+
+
+# daqui em diante, a guarda de verdade num processo do Executor (só no Windows)
+_DIRETO = """_winapi.CreateProcess(None, f'"{sys.executable}" -I -c pass', None, None, 0, 0, None, None, None)"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="CreateProcess só existe no Windows")
+@pytest.mark.parametrize(
+    "codigo",
+    [
+        f"import _winapi, sys; {_DIRETO}",
+        # forjar o evento do subprocess não libera a chamada direta
+        f"import _winapi, sys; sys.audit('subprocess.Popen', sys.executable, 'python -c pass', None, None); {_DIRETO}",
+        # calar o aviso do subprocess também não
+        "import subprocess, sys, types; subprocess.sys = types.SimpleNamespace(audit=lambda *a: None); "
+        "subprocess.run(['cmd', '/c', 'echo', 'oi'])",
+        "import subprocess; subprocess.run(['cmd', '/c', 'echo', 'oi'])",
+        "import subprocess, sys; subprocess.run([sys.executable, '-I', '-c', 'pass'])",
+    ],
+)
+def test_guarda_real_bloqueia_processo_no_windows(tmp_path, codigo):
+    r = Ambiente(tmp_path).rodar_python(["-c", codigo])
+    assert r.trava and r.codigo != 0, r.saida
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="CreateProcess só existe no Windows")
+def test_guarda_real_libera_subprocessos_python_seguidos(tmp_path):
+    codigo = (
+        "import subprocess, sys\n"
+        "for n in (1, 2):\n"
+        "    print(subprocess.run([sys.executable, '-c', f'print({n})'], capture_output=True, text=True).stdout.strip())\n"
+    )
+    r = Ambiente(tmp_path).rodar_python(["-c", codigo])
+    assert r.codigo == 0 and r.saida.split()[:3].count("2") == 1, r.saida
