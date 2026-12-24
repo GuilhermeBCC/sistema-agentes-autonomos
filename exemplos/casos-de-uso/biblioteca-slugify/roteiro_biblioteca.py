@@ -20,7 +20,10 @@ def unique_slugify(text: str, existing: Iterable[str] = (), **kwargs) -> str:
     :param existing (iterable): slugs already in use
     :param kwargs: any option accepted by slugify()
     :return (str): a slug that is not in `existing`
+    :raises TypeError: if `existing` is a single string instead of a collection of slugs
     """
+    if isinstance(existing, (str, bytes)):
+        raise TypeError("existing must be a collection of slugs, not a single string: use [slug]")
     base = slugify(text, **kwargs)
     taken = set(existing)
     if base not in taken:
@@ -32,7 +35,9 @@ def unique_slugify(text: str, existing: Iterable[str] = (), **kwargs) -> str:
     return f"{base}{separator}{n}"
 '''
 
-TESTES = '''from slugify import unique_slugify
+TESTES = '''import pytest
+
+from slugify import unique_slugify
 
 
 def test_slug_livre_fica_igual():
@@ -49,6 +54,11 @@ def test_pula_numeros_ocupados():
 
 def test_respeita_o_separador():
     assert unique_slugify("a b", ["a_b"], separator="_") == "a_b_2"
+
+
+def test_texto_no_lugar_da_lista_da_erro_claro():
+    with pytest.raises(TypeError, match="collection of slugs"):
+        unique_slugify("foo", "foo")
 '''
 
 ENTRADA_CHANGELOG = "## Unreleased\n\n- Add `unique_slugify()`: a slug that is not in a list of slugs already in use.\n\n"

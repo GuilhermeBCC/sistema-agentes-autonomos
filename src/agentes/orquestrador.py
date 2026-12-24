@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shlex
+import shutil
 import sys
 import time
 from dataclasses import dataclass
@@ -389,6 +391,7 @@ class Orquestrador:
             e["evidencia"] = ev.como_dict()
             if ev.passou:
                 e["status"] = "feita"
+                e["arquivos_criados"] = self._guardar_criados()
                 self.quadro.salvar()
                 return ("feita", "")
             vezes = self.orc.registrar_falha(etapa["id"], ev.saida + ev.motivo)
@@ -506,7 +509,7 @@ class Orquestrador:
                 "rodou_em": prova["quando"],
                 "impressao_digital_dos_arquivos": prova["impressao_digital"],
                 "observacao": "o sistema rodou estes comandos agora, sobre os arquivos exatamente como aparecem acima",
-                "verificacoes": [{k: i[k] for k in ("etapa", "comando", "passou", "saida")} for i in prova["verificacoes"]],
+                "verificacoes": [{k: i[k] for k in ("etapa", "comando", "passou", "saida", "repostos") if k in i} for i in prova["verificacoes"]],
             }
             b = self.quadro["briefing"]
             msg = (
@@ -556,6 +559,50 @@ class Orquestrador:
                 continue
         return "\n".join(partes)
 
+    def _guardar_criados(self) -> dict[str, str]:
+        """Copia para a pasta de estado os arquivos que a tarefa criou até aqui. Se uma etapa posterior
+        tirar um teste do lugar, a prova ainda consegue rodar o mesmo teste sobre o código final."""
+        iniciais = self.quadro.dados.get("hashes_iniciais")
+        if iniciais is None:
+            return {}
+        copias = self.estado / "copias"
+        copias.mkdir(exist_ok=True)
+        criados = {}
+        for p in _arquivos(self.pasta):
+            if str(p) in iniciais:
+                continue
+            h = _hash(p)
+            if not (copias / h).exists():
+                shutil.copyfile(p, copias / h)
+            criados[p.relative_to(self.pasta).as_posix()] = h
+        return criados
+
+    def _repor(self, etapa: dict) -> tuple[list[str], list[Path]]:
+        """Se o comando da etapa cita um arquivo criado pela tarefa que saiu do lugar, repõe os que
+        faltam. Nunca sobrescreve. Devolve o que repôs e o que precisa ser retirado depois."""
+        criados = self.quadro.etapa(etapa["id"]).get("arquivos_criados") or {}
+        try:
+            citados = {Path(t.split("::")[0]).as_posix() for t in shlex.split(etapa["verificacao"])[1:]}
+        except ValueError:
+            return [], []
+        if not any(c in criados and not (self.pasta / c).exists() for c in citados):
+            return [], []
+        repostos, retirar = [], []
+        for rel, h in criados.items():
+            destino = self.amb.dentro(rel)
+            copia = self.estado / "copias" / h
+            if destino is None or destino.exists() or not copia.is_file():
+                continue
+            novas = [d for d in destino.parents if not d.exists()]
+            try:
+                destino.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(copia, destino)
+            except OSError:
+                continue
+            retirar.append(novas[-1] if novas else destino)
+            repostos.append(rel)
+        return repostos, retirar
+
     def _regressao(self, momento: str) -> dict:
         """Roda de novo as verificações de todas as etapas feitas, no estado atual dos arquivos, e
         devolve a prova: quando rodou, sobre qual impressão digital dos arquivos, e o resultado de cada
@@ -565,10 +612,22 @@ class Orquestrador:
         for etapa in self.quadro["plano"]["etapas"]:
             if self.quadro["etapas"].get(etapa["id"], {}).get("status") != "feita":
                 continue
-            ev = self.verificador.verificar(etapa["verificacao"])
-            self.registro.evento(momento, etapa=etapa["id"], **ev.como_dict())
-            itens.append({"etapa": etapa["id"], "comando": ev.comando, "passou": ev.passou, "motivo": ev.motivo,
-                          "resumo": resumo_da_saida(ev.saida), "saida": ev.saida[-2500:]})
+            repostos, retirar = self._repor(etapa)
+            try:
+                ev = self.verificador.verificar(etapa["verificacao"])
+            finally:
+                for p in retirar:  # o estado entregue volta a ser o que era
+                    if p.is_dir():
+                        shutil.rmtree(p, ignore_errors=True)
+                    else:
+                        p.unlink(missing_ok=True)
+            self.registro.evento(momento, etapa=etapa["id"], repostos=repostos, **ev.como_dict())
+            item = {"etapa": etapa["id"], "comando": ev.comando, "passou": ev.passou, "motivo": ev.motivo,
+                    "resumo": resumo_da_saida(ev.saida), "saida": ev.saida[-2500:]}
+            if repostos:
+                item["repostos"] = repostos
+                item["resumo"] += f" (arquivos que saíram da pasta, repostos só para rodar: {', '.join(repostos[:5])})"
+            itens.append(item)
         prova = {
             "momento": momento,
             "quando": time.strftime("%Y-%m-%dT%H:%M:%S%z"),

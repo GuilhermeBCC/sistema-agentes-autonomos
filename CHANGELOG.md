@@ -2,6 +2,11 @@
 
 ## Ainda não lançado
 
+- **Prova final:** se uma etapa posterior tira do lugar um teste criado pela tarefa, o sistema o repõe
+  só para rodar (a cópia fica na pasta de estado) e a entrega diz o que foi reposto. Antes a prova
+  acusava "arquivo não encontrado". Mover um teste não esconde uma falha.
+- **Caso da biblioteca:** `unique_slugify` levanta `TypeError` quando recebe um texto em vez de uma
+  coleção de slugs.
 - **Guarda no Windows:** subprocessos Python voltam a rodar no Python 3.11, em que o evento
   `_winapi.CreateProcess` entrega a linha de comando corrompida. A conferência fica no evento
   `subprocess.Popen`, e a chamada direta a `_winapi.CreateProcess` passa a ser sempre bloqueada.
