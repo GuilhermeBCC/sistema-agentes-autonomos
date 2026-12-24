@@ -35,6 +35,8 @@
     barradas, e um `-s` do próprio pytest (`python -m pytest -s`) deixa de ser confundido com o do Python.
   - **Motor Claude Code:** as instruções vão por arquivo (`--system-prompt-file`), porque no Windows
     a linha de comando tem limite de 32.767 caracteres.
+    O Claude Code também roda com a pasta temporária apontando para a pasta vazia em que roda, que é
+    descartada no fim: ele não anuncia ao modelo a pasta temporária de quem chamou.
   - **Executor:** `SystemDrive`, `COMSPEC` e `PATHEXT` também passam no Windows, e `TEMP`/`TMP`
     apontam para `.tmp/` da pasta de trabalho; as instruções dizem que temporários vão em `.tmp/`.
   - **Testes portáveis:** arquivos lidos e gravados em UTF-8 nos testes e caminhos com `/` na

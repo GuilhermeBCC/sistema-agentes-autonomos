@@ -121,6 +121,9 @@ class ClaudeCodeModelo:
                 f.write(sistema_total)
             cmd += ["--system-prompt-file", arq_sistema]
             env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}  # usa o login do plano
+            # a pasta temporária do Claude Code é a própria pasta vazia, descartada no fim: assim ele não
+            # anuncia ao modelo a pasta temporária de quem chamou, nem deixa arquivos nela
+            env.update({"TMPDIR": vazio, "TEMP": vazio, "TMP": vazio})
             proc = subprocess.run(cmd, input=renderizar(mensagens), capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=vazio, env=env, timeout=self.timeout_s)
         try:
             dados = json.loads(proc.stdout)
