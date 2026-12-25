@@ -53,6 +53,8 @@ def test_laco_inteiro(tmp_path, aprovar_pr):
     assert len(propostas) == (1 if aprovar_pr else 0)
     if aprovar_pr:
         assert "Preparado com auxílio de IA." in propostas[0].read_text(encoding="utf-8")
+        patch = propostas[0].with_suffix(".diff").read_text(encoding="utf-8")
+        assert "diff --git a/slugify/slugify.py b/slugify/slugify.py" in patch and "unique_slugify" in patch
 
 
 def test_api_preservada_reprova_assinatura_mudada(tmp_path):
@@ -76,3 +78,36 @@ def test_sem_entradas_o_codigo_do_projeto_fica_somente_leitura(tmp_path):
 def test_humano_automatico_segue_sinal_em_vez_de_parar():
     h = humano_do_caso()
     assert h.intervir(agentes.Intervencao("sinal", "sinal_ruim", "e1", "falhou", recomendacao="tentar outro caminho")).parar is False
+
+
+def test_patch_da_proposta_cria_arquivo_novo_vazio_e_deixa_auxiliares_de_fora(tmp_path):
+    # rodada real de 25/12: o patch montado pelo modelo não criava tests/__init__.py (vazio),
+    # e `python -m unittest` rodava 0 testes no projeto com o patch aplicado
+    import shutil
+    import subprocess
+
+    from extensao_biblioteca import gerar_patch
+
+    ref, trab = tmp_path / "ref", tmp_path / "trab"
+    shutil.copytree(AQUI / "fixture", ref)
+    shutil.copytree(AQUI / "fixture", trab)
+    (trab / "tests").mkdir()
+    (trab / "tests" / "__init__.py").write_bytes(b"")
+    (trab / "tests" / "test_novo.py").write_text("def test_x():\n    assert True\n", encoding="utf-8")
+    (trab / "CHANGELOG.md").write_text("## Unreleased\n\n- nova\n\n" + (ref / "CHANGELOG.md").read_text(encoding="utf-8"), encoding="utf-8")
+    for aux in (".tmp/copia.py", ".rascunho/conferir.py", "slugify/__pycache__/x.pyc"):
+        (trab / aux).parent.mkdir(parents=True, exist_ok=True)
+        (trab / aux).write_text("x", encoding="utf-8")
+    patch, mudou = gerar_patch(ref, trab)
+    assert "novo: tests/__init__.py" in mudou and "novo: tests/test_novo.py" in mudou and "alterado: CHANGELOG.md" in mudou
+    assert "diff --git a/tests/__init__.py b/tests/__init__.py\nnew file mode 100644\n" in patch
+    assert ".tmp" not in patch and ".rascunho" not in patch and "__pycache__" not in patch
+    if shutil.which("git") is None:
+        return
+    alvo = tmp_path / "alvo"
+    shutil.copytree(AQUI / "fixture", alvo)
+    (tmp_path / "p.diff").write_text(patch, encoding="utf-8", newline="")
+    r = subprocess.run(["git", "apply", str(tmp_path / "p.diff")], cwd=alvo, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert (alvo / "tests" / "__init__.py").exists() and (alvo / "tests" / "__init__.py").read_bytes() == b""
+    assert (alvo / "CHANGELOG.md").read_bytes() == (trab / "CHANGELOG.md").read_bytes()

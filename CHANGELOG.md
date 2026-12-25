@@ -2,6 +2,10 @@
 
 ## Ainda não lançado
 
+- **Caso da biblioteca:** `propor_mudanca` gera o patch do pull request comparando com a referência,
+  no formato do git, com arquivos novos (mesmo vazios) e removidos, e deixa de fora pastas ocultas
+  (`.tmp/`, `.rascunho/`...) e caches. Na rodada real de 25/12 à noite, o patch que o modelo montou
+  com um script próprio não criava o `tests/__init__.py` vazio, e `python -m unittest` rodava 0 testes.
 - **Fim de linha:** `escrever_arquivo` grava sem tradução e mantém o fim de linha que o arquivo já
   usava (arquivo novo usa LF). No Windows o modo texto trocava LF por CRLF, e na rodada real de
   25/12 o diff mostrou o `slugify.py` inteiro mudado por causa disso.

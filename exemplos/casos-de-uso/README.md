@@ -61,6 +61,8 @@ já tinha saído `entregue`).
 
 | biblioteca (25/12, depois das correções) | **entregue** (45 chamadas, US$ 7,48, 22 min) | o `slugify.py` saiu com todos os fins de linha trocados de LF para CRLF no Windows; a entrega levou junto scripts de verificação da própria tarefa e a pasta `.tmp/` | `escrever_arquivo` mantém o fim de linha do arquivo; os arquivos auxiliares na proposta ficam em aberto |
 
+| biblioteca (25/12, noite) | com pendências (47 chamadas, US$ 9,08, 26 min) | o `slugify.py` ficou em LF; o Revisor viu que o patch montado pelo modelo não criava o `tests/__init__.py` vazio, então `python -m unittest` rodava 0 testes, e a proposta ficou adiada | `propor_mudanca` gera o patch ela mesma, com arquivos novos vazios e sem as pastas auxiliares |
+
 Com isso, os 3 casos já saíram `entregue` com o modelo de verdade: dados em 22/12, documentação em
 24/12 e biblioteca em 25/12.
 

@@ -2,7 +2,8 @@
 
 O que é do projeto fica aqui, fora do núcleo:
 - consultar_api_publica (leitura): lista as funções públicas e as assinaturas, lidas por `ast`;
-- propor_mudanca (externo): no projeto real abriria um pull request; para no portão;
+- propor_mudanca (externo): no projeto real abriria um pull request; para no portão. O patch é
+  gerado pela própria ferramenta, comparando com a referência, e inclui arquivos novos mesmo vazios;
 - trava extra: mexer nos metadados de release (setup.py, setup.cfg, pyproject.toml, __version__.py)
   pede aprovação, porque mudar a versão é decisão de quem publica;
 - sinal extra: quebra_de_compatibilidade;
@@ -22,6 +23,7 @@ estão na pasta viram entradas protegidas e o sistema não consegue editar o có
 from __future__ import annotations
 
 import ast
+import difflib
 from datetime import datetime
 from pathlib import Path
 
@@ -49,6 +51,57 @@ def assinaturas_publicas(pasta_pacote: Path) -> dict[str, list[tuple[str, bool]]
                 params += [(p.arg, d is not None) for p, d in zip(a.kwonlyargs, a.kw_defaults)]
                 saida[no.name] = params
     return saida
+
+
+IGNORAR = {"__pycache__", "PKG-INFO"}
+
+
+def _faz_parte_do_patch(rel: Path) -> bool:
+    """Pastas e arquivos ocultos (.tmp, .rascunho, .baseline...) e caches ficam fora do pull request."""
+    return not any(x.startswith(".") or x in IGNORAR or x.endswith(".egg-info") for x in rel.parts)
+
+
+def _arquivos_do_projeto(pasta: Path) -> dict[str, Path]:
+    return {
+        rel.as_posix(): p
+        for p in sorted(pasta.rglob("*"))
+        if p.is_file() and _faz_parte_do_patch(rel := p.relative_to(pasta))
+    }
+
+
+def gerar_patch(referencia: Path, trabalho: Path) -> tuple[str, list[str]]:
+    """Patch no formato do git entre a referência e a pasta de trabalho, e a lista do que mudou.
+    Arquivo novo vazio também entra (`new file mode`), porque `git apply` só o cria assim; na rodada
+    real de 25/12 o patch que o modelo montou deixou de fora o tests/__init__.py vazio."""
+    antes, depois = _arquivos_do_projeto(Path(referencia)), _arquivos_do_projeto(Path(trabalho))
+    partes, mudou = [], []
+    for rel in sorted(set(antes) | set(depois)):
+        a = antes[rel].read_bytes() if rel in antes else None
+        b = depois[rel].read_bytes() if rel in depois else None
+        if a == b:
+            continue
+        cab = [f"diff --git a/{rel} b/{rel}"]
+        if a is None:
+            cab.append("new file mode 100644")
+            mudou.append(f"novo: {rel}")
+        elif b is None:
+            cab.append("deleted file mode 100644")
+            mudou.append(f"removido: {rel}")
+        else:
+            mudou.append(f"alterado: {rel}")
+        try:
+            ta = a.decode("utf-8").splitlines(keepends=True) if a else []
+            tb = b.decode("utf-8").splitlines(keepends=True) if b else []
+        except UnicodeDecodeError:
+            partes.append("\n".join(cab + [f"Binary files a/{rel} and b/{rel} differ"]) + "\n")
+            continue
+        if not ta and not tb:  # arquivo vazio criado ou removido: só o cabeçalho
+            partes.append("\n".join(cab) + "\n")
+            continue
+        corpo = list(difflib.unified_diff(ta, tb, "/dev/null" if a is None else f"a/{rel}", "/dev/null" if b is None else f"b/{rel}"))
+        corpo = [l if l.endswith("\n") else l + "\n\\ No newline at end of file\n" for l in corpo]
+        partes.append("\n".join(cab) + "\n" + "".join(corpo))
+    return "".join(partes), mudou
 
 
 def criar_extensao(
@@ -100,8 +153,14 @@ def criar_extensao(
     def propor(entrada: dict, ctx: agentes.Contexto) -> agentes.Saida:
         # no projeto real: criar um branch e abrir um pull request (gh, API do GitHub...)
         destino_propostas.mkdir(parents=True, exist_ok=True)
-        arq = destino_propostas / f"proposta-{datetime.now():%Y%m%d-%H%M%S}.md"
-        arq.write_text(f"# {entrada['titulo']}\n\n{entrada['descricao']}\n", encoding="utf-8")
+        carimbo = f"{datetime.now():%Y%m%d-%H%M%S}"
+        arq = destino_propostas / f"proposta-{carimbo}.md"
+        texto = f"# {entrada['titulo']}\n\n{entrada['descricao']}\n"
+        if referencia is not None:
+            patch, mudou = gerar_patch(referencia, ctx.pasta_trabalho)
+            (destino_propostas / f"proposta-{carimbo}.diff").write_text(patch, encoding="utf-8", newline="")
+            texto += "\n## Arquivos\n\n" + "\n".join(f"- {m}" for m in mudou) + "\n"
+        arq.write_text(texto, encoding="utf-8")
         return agentes.Saida(f"proposta registrada em {arq}")
 
     return agentes.Extensao(
@@ -115,7 +174,7 @@ def criar_extensao(
             ),
             agentes.Ferramenta(
                 nome="propor_mudanca",
-                descricao="Propõe a mudança aos mantenedores (no projeto real, abre um pull request). Sempre espera aprovação.",
+                descricao="Propõe a mudança aos mantenedores (no projeto real, abre um pull request). O patch com os arquivos mudados, novos e removidos é gerado pela ferramenta. Sempre espera aprovação.",
                 executar=propor,
                 parametros={"titulo": {"type": "string"}, "descricao": {"type": "string"}},
                 obrigatorios=("titulo", "descricao"),
@@ -143,6 +202,8 @@ def criar_extensao(
                 "Antes de mudar o código, chame consultar_api_publica. Não mude nome nem ordem de parâmetros "
                 "existentes; parâmetros novos têm valor padrão. Exporte funções novas como o pacote já faz "
                 "(__all__). Acrescente uma linha no CHANGELOG.md, numa seção 'Unreleased' no topo. "
+                "O patch do pull request é gerado pela ferramenta propor_mudanca a partir dos arquivos: não escreva "
+                "scripts que montam diff ou patch. Scripts auxiliares da tarefa vão em .rascunho/, que fica fora do pull request. "
                 "Não mude a versão: isso é de quem publica. O pacote declara python_requires >=3.7 no setup.py: "
                 "código e testes não usam sintaxe nem funções da biblioteca padrão posteriores ao Python 3.7."
             ),
