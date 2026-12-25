@@ -59,7 +59,10 @@ já tinha saído `entregue`).
 | biblioteca (24/12) | com pendências (US$ 7,39) | a prova final procurou testes que uma etapa tinha movido; `unique_slugify` não avisava ao receber texto | a prova repõe o teste movido só para rodar; a função levanta `TypeError` |
 | biblioteca (25/12) | com pendências (40 chamadas, US$ 8,04, 28 min) | o Revisor apontou um teste que quebra no Python 3.7 que o pacote declara, testes novos que o README não manda rodar e um erro genérico para item não *hashable*; a proposta simulada saiu mesmo assim | ações externas não rodam com pendências da revisão; o caso diz que o pacote é 3.7 e que o README deve explicar como rodar os testes novos |
 
-Com isso, a documentação e os dados já saíram `entregue` com o modelo de verdade; falta a biblioteca.
+| biblioteca (25/12, depois das correções) | **entregue** (45 chamadas, US$ 7,48, 22 min) | o `slugify.py` saiu com todos os fins de linha trocados de LF para CRLF no Windows; a entrega levou junto scripts de verificação da própria tarefa e a pasta `.tmp/` | `escrever_arquivo` mantém o fim de linha do arquivo; os arquivos auxiliares na proposta ficam em aberto |
+
+Com isso, os 3 casos já saíram `entregue` com o modelo de verdade: dados em 22/12, documentação em
+24/12 e biblioteca em 25/12.
 
 ## O que funcionou
 

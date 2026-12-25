@@ -2,6 +2,9 @@
 
 ## Ainda não lançado
 
+- **Fim de linha:** `escrever_arquivo` grava sem tradução e mantém o fim de linha que o arquivo já
+  usava (arquivo novo usa LF). No Windows o modo texto trocava LF por CRLF, e na rodada real de
+  25/12 o diff mostrou o `slugify.py` inteiro mudado por causa disso.
 - **Ações externas seguram com pendências:** se a última revisão deixa problemas de gravidade alta ou
   média, as etapas que alcançam terceiros (enviar, publicar, propor) não rodam. Ficam como `adiada`,
   a entrega lista quais são em "Ações externas não executadas", e retomar depois de corrigir as põe

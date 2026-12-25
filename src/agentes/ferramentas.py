@@ -113,6 +113,16 @@ class ResultadoFerramenta:
     controle: str | None = None  # "concluir" | "replanejar" | "parar"
 
 
+
+def _fim_de_linha(p: Path) -> str:
+    """O fim de linha que um arquivo existente usa ("\\r\\n" ou "\\n"); arquivo novo usa "\\n"."""
+    try:
+        dados = p.read_bytes()
+    except (FileNotFoundError, IsADirectoryError):
+        return "\n"
+    crlf, lf = dados.count(b"\r\n"), dados.count(b"\n")
+    return "\r\n" if lf and crlf * 2 >= lf else "\n"
+
 class Caixa:
     """Executa as ferramentas de uma etapa, sempre passando pelo Porteiro."""
 
@@ -291,7 +301,13 @@ class Caixa:
         if self.amb.protegido(p):
             return ResultadoFerramenta("arquivos de entrada são somente leitura; escreva uma cópia com outro nome", erro=True)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(e["conteudo"], encoding="utf-8")
+        # grava sem tradução de fim de linha (no Windows o modo texto trocaria LF por CRLF e o diff
+        # mostraria o arquivo inteiro mudado) e mantém o fim de linha que o arquivo já usava
+        fim = _fim_de_linha(p)
+        conteudo = e["conteudo"].replace("\r\n", "\n")
+        if fim == "\r\n":
+            conteudo = conteudo.replace("\n", "\r\n")
+        p.write_text(conteudo, encoding="utf-8", newline="")
         return ResultadoFerramenta(f"escrito: {p.relative_to(self.amb.pasta).as_posix()} ({len(e['conteudo'])} caracteres)")
 
     def _t_rodar_python(self, e: dict, etapa: dict) -> ResultadoFerramenta:

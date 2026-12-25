@@ -149,3 +149,25 @@ def test_retomar_depois_de_corrigir_roda_a_acao_adiada(montar, tmp_path):
     assert res.status == "entregue", res.motivo
     assert len([i for i in humano.recebidas if i.tipo == "aprovacao"]) == 1
     assert len(list((orq.estado / "saida_simulada" / "enviar_email").glob("*.json"))) == 1
+
+
+# 6 (rodada real de 25/12, segunda) ----------------------------------------------
+# no Windows, escrever_arquivo gravava em modo texto e trocou LF por CRLF no slugify.py inteiro
+def test_escrever_arquivo_mantem_o_fim_de_linha(montar):
+    escrever = {"ferramentas": [
+        ("escrever_arquivo", {"caminho": "lf.py", "conteudo": "x = 1\ny = 2\n"}),
+        ("escrever_arquivo", {"caminho": "crlf.txt", "conteudo": "um\ndois\n"}),
+        ("escrever_arquivo", {"caminho": "novo.py", "conteudo": "a = 1\r\nb = 2\r\n"}),
+    ]}
+    e1 = etapa("e1", verificacao="python -c \"print('ok')\"")
+    r = Roteiro(briefing=[{"json": BRIEFING_PADRAO}], planejador=[plano(e1)], executor=[escrever, CONCLUIR], revisor=[{"json": REVISAO_OK}])
+    orq, _, _ = montar(r)
+    # em bytes: no Windows, write_text trocaria o \n
+    (orq.pasta / "lf.py").write_bytes(b"x = 0\n")
+    (orq.pasta / "crlf.txt").write_bytes(b"zero\r\n")
+    orq.quadro["entradas"] = []
+    orq.amb.protegidos = []
+    assert orq.rodar("x").status == "entregue"
+    assert (orq.pasta / "lf.py").read_bytes() == b"x = 1\ny = 2\n"
+    assert (orq.pasta / "crlf.txt").read_bytes() == b"um\r\ndois\r\n"
+    assert (orq.pasta / "novo.py").read_bytes() == b"a = 1\nb = 2\n"
