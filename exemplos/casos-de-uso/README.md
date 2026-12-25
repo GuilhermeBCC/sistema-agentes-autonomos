@@ -48,6 +48,19 @@ O build do Sphinx continua fora do caso: não está instalado no ambiente do Exe
 gerar o site. A prova de que os testes rodaram depois destas correções está em
 [`avaliacao/provas/2026-12-23-testes.md`](../../avaliacao/provas/2026-12-23-testes.md).
 
+## Rodadas de 24 e 25/12/2026
+
+Depois das correções, só a documentação e a biblioteca rodaram de novo no Windows (o caso de dados
+já tinha saído `entregue`).
+
+| Caso | Resultado | O que deu errado | Correção |
+|---|---|---|---|
+| documentação (24/12) | entregue (US$ 5,06) | nada; os exemplos rodaram dentro da guarda pela primeira vez. O Sphinx continua sem build | — |
+| biblioteca (24/12) | com pendências (US$ 7,39) | a prova final procurou testes que uma etapa tinha movido; `unique_slugify` não avisava ao receber texto | a prova repõe o teste movido só para rodar; a função levanta `TypeError` |
+| biblioteca (25/12) | com pendências (40 chamadas, US$ 8,04, 28 min) | o Revisor apontou um teste que quebra no Python 3.7 que o pacote declara, testes novos que o README não manda rodar e um erro genérico para item não *hashable*; a proposta simulada saiu mesmo assim | ações externas não rodam com pendências da revisão; o caso diz que o pacote é 3.7 e que o README deve explicar como rodar os testes novos |
+
+Com isso, a documentação e os dados já saíram `entregue` com o modelo de verdade; falta a biblioteca.
+
 ## O que funcionou
 
 - **Instalação pela tag** num ambiente limpo, sem copiar o núcleo.

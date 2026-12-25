@@ -147,6 +147,12 @@ class Orquestrador:
         try:
             if self.quadro["pedido"] is None:
                 self.quadro["pedido"] = pedido
+            # retomar depois de corrigir: as ações externas que ficaram para trás voltam à fila e
+            # passam de novo pela revisão e pela aprovação
+            for info in self.quadro["etapas"].values():
+                if info.get("status") == "adiada":
+                    info["status"] = "pendente"
+            self.quadro.dados.pop("externas_adiadas", None)
             if self.quadro["briefing"] is None:
                 self._briefing()
             if self.quadro["plano"] is None:
@@ -160,6 +166,7 @@ class Orquestrador:
             status = self._revisar()
             if status:
                 return self._fechar(status[0], status[1])
+            self._segurar_externas_se_ha_pendencias()
             status = self._executar_plano()
             if status:
                 return self._fechar(status[0], status[1])
@@ -549,6 +556,29 @@ class Orquestrador:
                 return status
         return None
 
+    def _pendencias_da_revisao(self) -> list[dict]:
+        return [p for p in (self.quadro["revisoes"][-1:] or [{}])[0].get("problemas", []) if p.get("gravidade") in ("alta", "media")]
+
+    def _segurar_externas_se_ha_pendencias(self) -> None:
+        """Se a última revisão deixou problemas relevantes, as etapas que alcançam terceiros não rodam:
+        mandar, publicar ou propor uma entrega que o Revisor reprovou não tem volta. Ficam como
+        adiadas, a entrega diz quais são, e retomar depois de corrigir as roda."""
+        pendencias = self._pendencias_da_revisao()
+        if not pendencias:
+            return
+        plano = self.quadro["plano"]
+        ids = self._etapas_externas(plano["etapas"])
+        adiadas = []
+        for e in plano["etapas"]:
+            info = self.quadro["etapas"].get(e["id"], {})
+            if e["id"] in ids and info.get("status", "pendente") == "pendente":
+                self.quadro.etapa(e["id"])["status"] = "adiada"
+                adiadas.append(e["id"])
+        if adiadas:
+            self.quadro.dados["externas_adiadas"] = adiadas
+            self.quadro.salvar()
+            self.registro.evento("externas_adiadas", etapas=adiadas, pendencias=[p.get("descricao", "")[:200] for p in pendencias])
+
     def _amostras_entradas(self) -> str:
         partes = []
         for caminho in self.quadro["entradas"][:10]:
@@ -645,9 +675,13 @@ class Orquestrador:
         self.quadro.dados["prova_final"] = {**prova, "verificacoes": [{k: v for k, v in i.items() if k != "saida"} for i in prova["verificacoes"]]}
         self.quadro.salvar()
         falhas = [f"{i['etapa']}: {i['motivo']}" for i in prova["verificacoes"] if not i["passou"]]
-        pendentes_revisao = [p for p in (self.quadro["revisoes"][-1:] or [{}])[0].get("problemas", []) if p.get("gravidade") in ("alta", "media")]
+        pendentes_revisao = self._pendencias_da_revisao()
+        adiadas = self.quadro.dados.get("externas_adiadas") or []
         if falhas or pendentes_revisao:
-            motivo = "; ".join(falhas + [f"revisor: {p['descricao']}" for p in pendentes_revisao])
+            motivo = "; ".join(
+                falhas + [f"revisor: {p['descricao']}" for p in pendentes_revisao]
+                + ([f"ações externas não executadas por causa das pendências: {', '.join(adiadas)}"] if adiadas else [])
+            )
             return self._fechar("entregue_com_pendencias", motivo)
         return self._fechar("entregue", "todas as verificações passaram no estado final e o Revisor não deixou pendências relevantes")
 
@@ -674,6 +708,12 @@ class Orquestrador:
         linhas += [f"- [{s['tema']}] {s['texto']} _(origem: {s['origem']})_" for s in q["suposicoes"]] or ["- nenhuma"]
         linhas.append("\n## Intervenções do humano\n")
         linhas += [f"- [{i['categoria']}] etapa {i['etapa'] or 'briefing'}: {i['pergunta'][:200]} -> {i['resposta']}" for i in q["intervencoes"]] or ["- nenhuma"]
+        adiadas = q.dados.get("externas_adiadas") or []
+        if adiadas:
+            por_id = {e["id"]: e for e in (q["plano"] or {}).get("etapas", [])}
+            linhas.append("\n## Ações externas não executadas (o Revisor deixou pendências)\n")
+            linhas += [f"- etapa {i}: {por_id.get(i, {}).get('descricao', '')[:200]}" for i in adiadas]
+            linhas.append("\nCorrija as pendências e retome: as etapas adiadas voltam a pedir aprovação.")
         negadas = [i for i in q["intervencoes"] if i["tipo"] == "aprovacao" and not i["aprovado"]]
         if negadas:
             linhas.append("\n## Ações negadas pelo humano (rascunho guardado, pode ser aprovado depois)\n")

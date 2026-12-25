@@ -2,6 +2,14 @@
 
 ## Ainda não lançado
 
+- **Ações externas seguram com pendências:** se a última revisão deixa problemas de gravidade alta ou
+  média, as etapas que alcançam terceiros (enviar, publicar, propor) não rodam. Ficam como `adiada`,
+  a entrega lista quais são em "Ações externas não executadas", e retomar depois de corrigir as põe
+  de volta na fila, passando de novo pela revisão e pela aprovação. Na rodada real de 25/12, a
+  proposta simulada da biblioteca saiu depois de o Revisor reprovar duas vezes.
+- **Caso da biblioteca:** as instruções dizem que o pacote declara Python 3.7 (código e testes não
+  usam nada posterior) e que, como o pacote baixado não traz o `test.py` citado no README, os testes
+  novos rodam com pytest e o README passa a dizer como.
 - **Prova final:** se uma etapa posterior tira do lugar um teste criado pela tarefa, o sistema o repõe
   só para rodar (a cópia fica na pasta de estado) e a entrega diz o que foi reposto. Antes a prova
   acusava "arquivo não encontrado". Mover um teste não esconde uma falha.

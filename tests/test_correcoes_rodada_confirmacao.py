@@ -98,3 +98,54 @@ def test_executor_sabe_onde_gravar_temporarios():
 def test_escrever_no_dev_null_continua_permitido(tmp_path):
     r = Ambiente(tmp_path).rodar_python(["-c", "import os; open(os.devnull, 'w').write('x'); print('ok')"])
     assert r.codigo == 0 and "ok" in r.saida, r.saida
+
+
+# 5 (rodada real de 25/12) -------------------------------------------------------
+# a proposta simulada saiu depois de o Revisor reprovar duas vezes: o que alcança terceiros
+# não pode sair com pendências relevantes da revisão
+PROBLEMA = {
+    "aprovado": False,
+    "problemas": [{"descricao": "teste quebra no Python 3.7", "evidencia": "tests/test_soma.py", "gravidade": "media",
+                   "correcao": "não usar recursos do 3.8", "verificacao": "pytest tests/test_soma.py"}],
+    "justificativa_se_nenhum_problema": "",
+}
+EMAIL = {"ferramentas": [("enviar_email", {"para": "a@b.com", "assunto": "x", "corpo": "y"})]}
+
+
+def _envio_com_revisor(montar, revisor, humano):
+    envio = etapa("e2", verificacao="python -c \"print('ok')\"", ferramentas=["enviar_email"], depende_de=["e1"], descricao="enviar a proposta")
+    r = Roteiro(briefing=[{"json": BRIEFING_PADRAO}], planejador=[plano(etapa("e1"), envio)],
+                executor=[escrever_soma(), CONCLUIR, CONCLUIR, CONCLUIR, EMAIL, CONCLUIR], revisor=revisor)
+    return montar(r, humano=humano)
+
+
+def test_acao_externa_nao_sai_quando_o_revisor_deixa_pendencias(montar):
+    from agentes.humano import HumanoRoteirizado, RespostaHumano
+
+    humano = HumanoRoteirizado(lambda i: RespostaHumano("ok", aprovado=True) if i.tipo == "aprovacao" else None)
+    orq, _, _ = _envio_com_revisor(montar, [{"json": PROBLEMA}], humano)
+    res = orq.rodar("x")
+    assert res.status == "entregue_com_pendencias"
+    assert "ações externas não executadas" in res.motivo and "e2" in res.motivo
+    assert not [i for i in humano.recebidas if i.tipo == "aprovacao"]  # nem chegou a pedir
+    assert not (orq.estado / "saida_simulada").exists()
+    texto = res.entrega.read_text(encoding="utf-8")
+    assert "## Ações externas não executadas (o Revisor deixou pendências)" in texto and "enviar a proposta" in texto
+    assert orq.quadro["etapas"]["e2"]["status"] == "adiada"
+
+
+def test_retomar_depois_de_corrigir_roda_a_acao_adiada(montar, tmp_path):
+    from agentes.humano import HumanoRoteirizado, RespostaHumano
+    from agentes.modelo import ModeloRoteirizado
+    from agentes.orquestrador import Orquestrador
+
+    humano = HumanoRoteirizado(lambda i: RespostaHumano("ok", aprovado=True) if i.tipo == "aprovacao" else None)
+    orq, _, _ = _envio_com_revisor(montar, [{"json": PROBLEMA}], humano)
+    assert orq.rodar("x").status == "entregue_com_pendencias"
+    # o humano corrigiu; a nova revisão aprova e a ação adiada volta a pedir aprovação
+    r2 = Roteiro(executor=[EMAIL, CONCLUIR], revisor=[{"json": REVISAO_OK}])
+    orq2 = Orquestrador(ModeloRoteirizado(r2), humano, orq.pasta, orq.estado)
+    res = orq2.rodar("x")
+    assert res.status == "entregue", res.motivo
+    assert len([i for i in humano.recebidas if i.tipo == "aprovacao"]) == 1
+    assert len(list((orq.estado / "saida_simulada" / "enviar_email").glob("*.json"))) == 1

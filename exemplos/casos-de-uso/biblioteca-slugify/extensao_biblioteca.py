@@ -134,13 +134,22 @@ def criar_extensao(
             ),
         ),
         instrucoes={
-            "planejador": "Inclua uma etapa cuja verificação seja `api_preservada`. Testes novos ficam em tests/.",
+            "planejador": (
+                "Inclua uma etapa cuja verificação seja `api_preservada`. Testes novos ficam em tests/ e rodam com pytest. "
+                "O pacote baixado não traz o test.py que o README manda rodar: inclua uma etapa que diga no README, na "
+                "seção de testes, como rodar os testes novos."
+            ),
             "executor": (
                 "Antes de mudar o código, chame consultar_api_publica. Não mude nome nem ordem de parâmetros "
                 "existentes; parâmetros novos têm valor padrão. Exporte funções novas como o pacote já faz "
                 "(__all__). Acrescente uma linha no CHANGELOG.md, numa seção 'Unreleased' no topo. "
-                "Não mude a versão: isso é de quem publica."
+                "Não mude a versão: isso é de quem publica. O pacote declara python_requires >=3.7 no setup.py: "
+                "código e testes não usam sintaxe nem funções da biblioteca padrão posteriores ao Python 3.7."
             ),
-            "revisor": "Confira compatibilidade com quem já usa a biblioteca, os testes da função nova e a entrada no CHANGELOG.",
+            "revisor": (
+                "Confira compatibilidade com quem já usa a biblioteca (inclusive com o Python 3.7 que o setup.py declara), "
+                "os testes da função nova e a entrada no CHANGELOG. O test.py citado no README não vem no pacote baixado: "
+                "testes em tests/ com pytest são o esperado, desde que o README diga como rodá-los."
+            ),
         },
     )
