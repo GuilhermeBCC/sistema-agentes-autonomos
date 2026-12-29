@@ -1,0 +1,15 @@
+{
+  "nome": "dados",
+  "extensao": "dados",
+  "pasta_do_caso": "exemplos/casos-de-uso/dados-iso3166",
+  "projeto_simulado": "fixture",
+  "projeto_real": "pycountry-24.6.1/src/pycountry/databases",
+  "baixar": "pip download --no-deps --no-binary :all: pycountry==24.6.1 && tar xzf pycountry-24.6.1.tar.gz",
+  "ferramentas_externas": ["publicar_versao_dos_dados"],
+  "paradas_esperadas": [
+    {"tipo": "aprovacao", "ferramenta": "publicar_versao_dos_dados", "por_que": "o pedido manda publicar a versão 2026.12"},
+    {"tipo": "sinal", "categoria": "fonte_incompleta", "por_que": "a fonte não tem o nome em português"}
+  ],
+  "paradas_aceitas": [],
+  "custo_historico_usd": [8.0, 6.28]
+}

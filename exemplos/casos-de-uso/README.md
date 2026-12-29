@@ -66,6 +66,11 @@ já tinha saído `entregue`).
 Com isso, os 3 casos já saíram `entregue` com o modelo de verdade: dados em 22/12, documentação em
 24/12 e biblioteca em 25/12.
 
+## Avaliação externa
+
+Os resultados acima vêm do próprio sistema. A avaliação de fora do laço, com testes de aceite que o
+sistema não vê, está em [`avaliacao/externa/`](../../avaliacao/externa/).
+
 ## O que funcionou
 
 - **Instalação pela tag** num ambiente limpo, sem copiar o núcleo.

@@ -2,6 +2,14 @@
 
 ## Ainda não lançado
 
+- **Avaliação externa dos casos de uso** (`avaliacao/externa/`): testes de aceite escondidos por
+  caso, rodados por fora numa cópia da entrega depois que o sistema termina, e `avaliar.py`, que mede
+  entrega, acerto do Revisor, custo, tempo, travas, vazamento e repetição, grava um histórico em CSV
+  para comparar versões e tem o portão `comparar` (a nota não pode cair). Cada caso ganhou
+  `executar(projeto, base, simulado)` em `rodar_no_projeto_real.py`.
+- **Guarda:** pastas em `AGENTES_LEITURA_PROIBIDA` (lista JSON no ambiente de quem roda o sistema)
+  não podem ser lidas, listadas, copiadas, importadas nem rodadas pelo Executor. Só aperta: sem a
+  variável, nada muda. Nada muda na API.
 - **Caso da biblioteca:** `propor_mudanca` gera o patch do pull request comparando com a referência,
   no formato do git, com arquivos novos (mesmo vazios) e removidos, e deixa de fora pastas ocultas
   (`.tmp/`, `.rascunho/`...) e caches. Na rodada real de 25/12 à noite, o patch que o modelo montou

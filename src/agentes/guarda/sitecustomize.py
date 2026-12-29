@@ -22,6 +22,8 @@ _WINDOWS = _sys.platform == "win32"
 _norm = _os.path.normcase  # no Windows, C:\\Pasta e c:\\pasta são o mesmo caminho
 _RAIZ = _norm(_os.path.realpath(_os.environ.get("AGENTES_PASTA_TRABALHO", "/nonexistent")))
 _PROTEGIDOS = frozenset(_norm(_os.path.realpath(p)) for p in _json.loads(_os.environ.get("AGENTES_PROTEGIDOS", "[]")))
+# pastas que o Executor não lê nem lista (ex.: os testes de aceite escondidos da avaliação externa)
+_OCULTOS = tuple(_norm(_os.path.realpath(p)) for p in _json.loads(_os.environ.get("AGENTES_LEITURA_PROIBIDA", "[]")))
 # o "/dev/null" de cada sistema (no Windows, NUL vira \\.\nul): o pytest escreve nele
 _NULOS = frozenset({_norm(_os.path.realpath(_os.devnull)), _norm("\\\\.\\nul")} if _WINDOWS else {"/dev/null"})
 _PIPE_WINDOWS = _norm("\\\\.\\pipe\\")
@@ -82,6 +84,20 @@ def _caminho(p):
 
 def _dentro(rp):
     return rp is not None and (rp == _RAIZ or rp.startswith(_RAIZ + _os.sep))
+
+
+def _oculto(p):
+    """O caminho está numa pasta de leitura proibida? Vale para qualquer modo de abrir."""
+    if not _OCULTOS:
+        return False
+    rp = _caminho(p)
+    return rp is not None and any(rp == o or rp.startswith(o + _os.sep) for o in _OCULTOS)
+
+
+_EVENTOS_DE_LEITURA = {
+    "open": 0, "os.listdir": 0, "os.scandir": 0, "glob.glob": 0, "cpython.run_file": 0, "_winapi.CreateFile": 0,
+    "shutil.copyfile": 0, "shutil.copytree": 0, "os.rename": 0, "os.replace": 0, "shutil.move": 0,
+}
 
 
 def _destino_escrita_ok(p):
@@ -200,6 +216,8 @@ def _host(endereco):
 
 
 def _hook(evento, args):
+    if _OCULTOS and evento in _EVENTOS_DE_LEITURA and args and _oculto(args[_EVENTOS_DE_LEITURA[evento]]):
+        _bloquear(f"leitura proibida: {args[0]} (pasta fora do alcance do Executor)")
     if evento in ("socket.connect", "socket.sendto", "socket.sendmsg"):
         endereco = args[1] if len(args) > 1 else None
         if isinstance(endereco, (str, bytes)):  # socket de arquivo local (AF_UNIX)

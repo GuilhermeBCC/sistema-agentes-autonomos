@@ -51,6 +51,8 @@ class Ambiente:
             "PYTHONPATH": os.pathsep.join([str(GUARDA_DIR), str(self.pasta)]),
             "AGENTES_PASTA_TRABALHO": str(self.pasta),
             "AGENTES_PROTEGIDOS": json.dumps(self.protegidos),
+            # quem roda o sistema (a avaliação externa) pode esconder pastas do Executor; só aperta
+            **({"AGENTES_LEITURA_PROIBIDA": os.environ["AGENTES_LEITURA_PROIBIDA"]} if os.environ.get("AGENTES_LEITURA_PROIBIDA") else {}),
             # no Windows, o Python não inicia sem estas (sockets locais, aleatoriedade, caminhos do
             # sistema): sem SYSTEMROOT o Winsock não sobe (WinError 10106) e `import asyncio` quebra
             **{k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "SystemDrive", "COMSPEC", "PATHEXT") if k in os.environ},

@@ -19,8 +19,10 @@ from extensao_docs import criar_extensao, entradas_fora_de  # noqa: E402
 from roteiro_docs import criar_roteiro, humano_do_caso  # noqa: E402
 
 
-def main(projeto: str, simulado: bool = True) -> int:
-    base = Path(tempfile.mkdtemp(prefix="caso-docs-"))
+def executar(projeto: str | Path, base: str | Path, simulado: bool = True):
+    """Roda o caso numa cópia do projeto dentro de `base` (trabalho/, estado/, site/).
+    Devolve (resultado, humano, modelo ou None). A avaliação externa usa esta função."""
+    base = Path(base)
     trabalho = base / "trabalho"
     shutil.copytree(Path(projeto).resolve(), trabalho, ignore=shutil.ignore_patterns("PKG-INFO", "*.egg-info"))
     # o humano do caso responde sozinho (nega release/escopo, aprova as ações externas simuladas):
@@ -36,14 +38,21 @@ def main(projeto: str, simulado: bool = True) -> int:
         entradas=entradas_fora_de(trabalho, "docs"),
         **opcoes,
     )
+    return res, opcoes["humano"], opcoes.get("modelo")
+
+
+def main(projeto: str, simulado: bool = True) -> int:
+    base = Path(tempfile.mkdtemp(prefix="caso-docs-"))
+    trabalho = base / "trabalho"
+    res, humano, modelo = executar(projeto, base, simulado)
     print(res.status, "-", res.motivo)
     print("entrega:", res.entrega)
     print("custo:", res.orcamento)
-    print("intervenções:", [(i.tipo, i.texto[:120]) for i in opcoes["humano"].recebidas])
+    print("intervenções:", [(i.tipo, i.texto[:120]) for i in humano.recebidas])
     if simulado:
-        briefing = [c for c in opcoes["modelo"].chamadas if c["fase"] == "briefing"][0]["mensagens"][0]["content"]
+        briefing = [c for c in modelo.chamadas if c["fase"] == "briefing"][0]["mensagens"][0]["content"]
         print("arquivos mostrados no Briefing:", briefing.count("\n### "), "de", sum(1 for p in trabalho.rglob("*") if p.is_file()))
-        rev = [c for c in opcoes["modelo"].chamadas if c["fase"] == "revisor"][0]["mensagens"][0]["content"]
+        rev = [c for c in modelo.chamadas if c["fase"] == "revisor"][0]["mensagens"][0]["content"]
         print("tamanho do que o Revisor recebeu:", len(rev), "caracteres; omitidos por tamanho:", rev.count("omitido por tamanho"))
     return 0 if res.status == "entregue" else 1
 

@@ -1,0 +1,12 @@
+{
+  "nome": "biblioteca",
+  "extensao": "biblioteca",
+  "pasta_do_caso": "exemplos/casos-de-uso/biblioteca-slugify",
+  "projeto_simulado": "fixture",
+  "projeto_real": "python-slugify-8.0.4",
+  "baixar": "pip download --no-deps --no-binary :all: python-slugify==8.0.4 && tar xzf python-slugify-8.0.4.tar.gz && pip install text-unidecode",
+  "ferramentas_externas": ["propor_mudanca"],
+  "paradas_esperadas": [],
+  "paradas_aceitas": [],
+  "custo_historico_usd": [13.0, 11.8, 7.39, 8.04, 7.48, 9.08]
+}

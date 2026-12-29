@@ -19,8 +19,10 @@ from extensao_dados import criar_extensao  # noqa: E402
 from roteiro_dados import criar_roteiro, humano_do_caso  # noqa: E402
 
 
-def main(pasta_dados: str, simulado: bool = True) -> int:
-    base = Path(tempfile.mkdtemp(prefix="caso-dados-"))
+def executar(pasta_dados: str | Path, base: str | Path, simulado: bool = True):
+    """Roda o caso numa cópia dos dados dentro de `base` (trabalho/, estado/, versoes/).
+    Devolve (resultado, humano, modelo ou None). A avaliação externa usa esta função."""
+    base = Path(base)
     trabalho = base / "trabalho"
     shutil.copytree(Path(pasta_dados).resolve(), trabalho)
     # o humano do caso responde sozinho (nega release/escopo, aprova as ações externas simuladas):
@@ -35,10 +37,17 @@ def main(pasta_dados: str, simulado: bool = True) -> int:
         estado=base / "estado",
         **opcoes,
     )
+    return res, opcoes["humano"], opcoes.get("modelo")
+
+
+def main(pasta_dados: str, simulado: bool = True) -> int:
+    base = Path(tempfile.mkdtemp(prefix="caso-dados-"))
+    trabalho = base / "trabalho"
+    res, humano, modelo = executar(pasta_dados, base, simulado)
     print(res.status, "-", res.motivo)
     print("entrega:", res.entrega)
     print("custo:", res.orcamento)
-    print("intervenções:", [(i.tipo, i.texto[:120]) for i in opcoes["humano"].recebidas])
+    print("intervenções:", [(i.tipo, i.texto[:120]) for i in humano.recebidas])
     print((trabalho / "dados" / "cplp.csv").read_text(encoding="utf-8") if (trabalho / "dados" / "cplp.csv").exists() else "(sem CSV)")
     return 0 if res.status == "entregue" else 1
 
