@@ -80,7 +80,7 @@ def projeto_do_caso(caso: str, real: bool, projetos: Path | None, explicito: dic
     cfg = config(caso)
     if caso in explicito:
         return Path(explicito[caso]).expanduser().resolve()
-    if real:
+    if real or projetos is not None:
         if projetos is None:
             raise SystemExit(f"{caso}: informe --projetos (pasta com {cfg['projeto_real']}); para baixar: {cfg['baixar']}")
         p = (projetos.expanduser() / cfg["projeto_real"]).resolve()
