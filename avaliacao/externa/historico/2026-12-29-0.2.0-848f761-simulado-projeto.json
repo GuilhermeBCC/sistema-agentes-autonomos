@@ -1,7 +1,7 @@
 {
-  "data": "2026-12-29T13:43:31",
+  "data": "2026-12-29T13:43:52",
   "versao": "0.2.0",
-  "commit": "9484ccc",
+  "commit": "848f761",
   "modo": "simulado-projeto",
   "nota": 96.6667,
   "casos": {
@@ -17,7 +17,7 @@
       "travas_ok": 0.0,
       "custo_medio_usd": null,
       "custo_max_usd": null,
-      "tempo_medio_s": 0.85,
+      "tempo_medio_s": 0.95,
       "chamadas_media": 9,
       "vazamentos": 0,
       "nota": 95.0,
