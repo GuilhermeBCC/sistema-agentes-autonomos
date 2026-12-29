@@ -81,7 +81,8 @@ Cada `rodar` grava em `historico/`:
   e máximo, tempo, vazamentos, nota e desvio). Abre em planilha e mostra diferença no git.
 - `<data>-<versão>-<commit>-<modo>.json`: o resultado sem o detalhe de cada rodada.
 
-Compare só avaliações do mesmo modo: a simulada mostra se a avaliação e os roteiros continuam de pé,
+O modo é `simulado-fixture`, `simulado-projeto` (modelo simulado no código real) ou `real`. Compare
+só avaliações do mesmo modo: as simuladas mostram se a avaliação e os roteiros continuam de pé,
 a real mostra a qualidade do sistema.
 
 ## Regra de melhoria

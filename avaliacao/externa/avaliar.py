@@ -504,7 +504,7 @@ def cmd_rodar(a) -> int:
             return 2
     explicito = _projetos_explicitos(a.projeto)
     projetos = Path(a.projetos) if a.projetos else None
-    modo = "real" if a.real else "simulado"
+    modo = "real" if a.real else ("simulado-projeto" if (projetos or explicito) else "simulado-fixture")
     saida = Path(a.saida) if a.saida else RAIZ / "avaliacao" / "resultados" / "externa" / time.strftime("%Y%m%d-%H%M%S")
     rodadas = []
     for caso in casos:
@@ -540,7 +540,7 @@ def cmd_avaliar(a) -> int:
         m = medir_rodada(r, projeto_do_caso(caso, a.real, projetos, explicito), caso)
         print(f"{caso} {r.name}: sistema {m['status']}; testes escondidos {m['aceite'].get('passou', 0)}/{m['aceite']['total']}; nota {m['nota']}")
         rodadas.append(m)
-    res = montar_resultado(rodadas, "real" if a.real else "simulado")
+    res = montar_resultado(rodadas, "real" if a.real else "simulado-fixture")
     arq = gravar(res, Path(a.saida) if a.saida else pasta / "avaliacao-externa", historico=a.historico)
     print("\n" + tabela(res) + f"\nResultado em {arq}")
     return 0
