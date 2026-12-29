@@ -506,17 +506,24 @@ def cmd_rodar(a) -> int:
     projetos = Path(a.projetos) if a.projetos else None
     modo = "real" if a.real else ("simulado-projeto" if (projetos or explicito) else "simulado-fixture")
     saida = Path(a.saida) if a.saida else RAIZ / "avaliacao" / "resultados" / "externa" / time.strftime("%Y%m%d-%H%M%S")
-    rodadas = []
+    rodadas, gasto, parou = [], 0.0, False
     for caso in casos:
+        if parou:
+            break
         projeto = projeto_do_caso(caso, a.real, projetos, explicito)
         for k in range(1, a.vezes + 1):
+            if a.teto_usd is not None and gasto >= a.teto_usd:
+                print(f"Parei antes de {caso} rodada {k}: o gasto (US$ {gasto:.2f}) chegou ao teto de US$ {a.teto_usd:.2f}.", flush=True)
+                parou = True
+                break
             base = saida / caso / f"rodada{k}"
             print(f"{caso}, rodada {k}/{a.vezes}...", flush=True)
             executar_caso(caso, projeto, base, simulado=not a.real)
             m = medir_rodada(base, projeto, caso)
             print(f"  sistema: {m['status']}; testes escondidos: {m['aceite'].get('passou', 0)}/{m['aceite']['total']}; "
-                  f"Revisor: {m['revisor']['tipo']}; nota {m['nota']}", flush=True)
+                  f"Revisor: {m['revisor']['tipo']}; nota {m['nota']}; custo US$ {m['custo_usd']}", flush=True)
             rodadas.append(m)
+            gasto += m["custo_usd"] or 0.0
     res = montar_resultado(rodadas, modo)
     arq = gravar(res, saida, historico=not a.sem_historico)
     print("\n" + tabela(res) + f"\nResultado em {arq}")
@@ -575,6 +582,7 @@ def main(argv=None) -> int:
     r.add_argument("--gastar", action="store_true", help="confirma o gasto de uma rodada real")
     r.add_argument("--projetos", help="pasta com os projetos baixados do PyPI (obrigatória com --real)")
     r.add_argument("--projeto", action="append", help="caso=PASTA, para usar outra cópia de um projeto")
+    r.add_argument("--teto-usd", type=float, help="não começa outra rodada depois que o gasto somado passar deste valor")
     r.add_argument("--saida")
     r.add_argument("--sem-historico", action="store_true")
     r.set_defaults(func=cmd_rodar)

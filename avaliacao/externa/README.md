@@ -64,7 +64,7 @@ python avaliacao/externa/avaliar.py avaliar avaliacao/resultados/casos-de-uso/20
 
 # com o modelo de verdade: sem --gastar só mostra o custo estimado e para
 python avaliacao/externa/avaliar.py rodar --real --vezes 3 --projetos ~/projetos
-python avaliacao/externa/avaliar.py rodar --real --vezes 3 --projetos ~/projetos --gastar
+python avaliacao/externa/avaliar.py rodar --real --vezes 3 --projetos ~/projetos --gastar --teto-usd 60
 ```
 
 `--projetos` é a pasta onde estão `python-slugify-8.0.4`, `click-8.1.7` e `pycountry-24.6.1`; os
