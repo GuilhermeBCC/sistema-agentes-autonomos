@@ -131,7 +131,7 @@ Isso é de propósito, e tem teste para cada item (`tests/test_extensoes.py`):
   O nome é recusado.
 - Tirar a trava de pagamentos, contratos, envios a terceiros ou exclusões. Uma trava extra só
   consegue **pedir** aprovação; devolver `None` não libera nada.
-- Desligar a guarda do Executor (sem rede, sem escrever fora da pasta, sem apagar entradas).
+- Desligar o isolamento e a guarda do Executor (sem rede, sem escrever fora da pasta, sem apagar entradas).
 - Apagar as regras do núcleo nas instruções: o texto da extensão vem depois, num bloco próprio.
 - Retomar uma rodada sem a extensão com que ela começou: o sistema recusa, porque isso poderia
   tirar travas que o projeto pôs.
@@ -145,7 +145,7 @@ ferramenta sua der erro, o erro volta ao modelo como resultado da ferramenta; o 
   guarda não as cobre: são código seu, de confiança, e o modelo só propõe as chamadas. Declare
   o `efeito` com honestidade. Use `ctx.dentro(caminho)` para não sair da pasta de trabalho.
 - Uma `Verificacao` deve só ler a pasta de trabalho. Não rode por ela código escrito pelo modelo
-  (por exemplo `npm test`): isso rodaria fora da guarda. Para projetos em outras linguagens, o
+  (por exemplo `npm test`): isso rodaria fora do isolamento. Para projetos em outras linguagens, o
   caminho seguro é o Executor em contêiner sem rede, previsto para a v1.
 - Se você escrever o seu próprio canal de aprovação (seção 6), ele decide as aprovações. Um
   canal que aprova tudo sozinho desliga, na prática, a pergunta ao humano.

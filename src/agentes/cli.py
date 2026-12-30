@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .ambiente import SemIsolamento
 from .extensoes import VERSAO_API, ErroDeExtensao, carregar
 from .humano import HumanoTerminal
 from .orcamento import LimitesOrcamento
@@ -101,7 +102,11 @@ def main(argv: list[str] | None = None) -> int:
         if not pedido:
             print("Nada para retomar nesta pasta de estado.", file=sys.stderr)
             return 2
-    r = orq.rodar(pedido)
+    try:
+        r = orq.rodar(pedido)
+    except SemIsolamento as e:
+        print(f"Não dá para começar: {e}", file=sys.stderr)
+        return 2
     print(f"\nStatus: {r.status}\nMotivo: {r.motivo}\nEntrega: {r.entrega}\nCusto: US$ {r.orcamento['custo_usd']:.4f} em {r.orcamento['chamadas']} chamadas")
     return 0 if r.status == "entregue" else 1
 

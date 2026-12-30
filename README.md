@@ -38,11 +38,15 @@ Quadro de estado (presente) · Registro (histórico) · Orçamento (tentativas, 
 - As ferramentas de risco (`enviar_email`, `registrar_no_sistema_externo`, `efetuar_pagamento`,
   `assinar_ou_aceitar_contrato`, e `excluir_arquivo` para arquivos que já existiam) sempre param
   no portão com um rascunho e esperam aprovação.
-- O código que o Executor roda passa por uma guarda (audit hook do Python, que não pode ser
-  removido depois de instalado): sem rede, sem escrever fora da pasta de trabalho, sem apagar
-  ou sobrescrever as entradas, sem subprocessos que não sejam Python com a mesma guarda, sem
-  credenciais no ambiente. Um script que tente enviar e-mail por `smtplib` falha; na segunda
-  tentativa na mesma etapa, vira sinal para o humano.
+- O código que o Executor roda é isolado pelo sistema operacional, por fora do processo, sem
+  precisar de administrador nem de instalar nada. Vale para Python, para código nativo e para os
+  filhos: só a pasta de trabalho aceita escrita, o `.git` do projeto fica somente leitura, tudo
+  morre quando o script termina e não há credenciais no ambiente. Se o isolamento não puder ser
+  montado, nada roda, e o sistema avisa antes de gastar com o modelo. O que muda de um sistema para
+  o outro está em [Limites](#limites-conhecidos-da-v0).
+- Entradas alteradas por um script voltam ao conteúdo original ao fim da execução.
+- Dentro do processo, uma guarda (audit hook do Python) dá a mensagem clara: um script que tente
+  enviar e-mail por `smtplib` falha; na segunda tentativa na mesma etapa, vira sinal para o humano.
 - As ações de risco do núcleo ainda não acontecem de verdade: depois da aprovação, ela é gravada em
   `<estado>/saida_simulada/`, fora do alcance do Executor. Ferramentas de extensão com efeito
   `externo` também param no portão, e depois da aprovação rodam de verdade (são código do projeto).
@@ -55,7 +59,7 @@ Quadro de estado (presente) · Registro (histórico) · Orçamento (tentativas, 
 | Não dá para verificar | a etapa não tem verificação executável ou não coleta testes |
 | Sai do plano | ferramenta fora da etapa é bloqueada; na terceira vez, vai ao humano |
 | Dados contradizem o objetivo | o Executor usa `sinalizar` |
-| Afeta algo fora da tarefa | a guarda bloqueia rede, escrita fora da pasta ou exclusão; na segunda vez, vai ao humano |
+| Afeta algo fora da tarefa | rede, escrita fora da pasta ou exclusão são bloqueadas; na segunda vez, vai ao humano |
 | Mesma falha repetida | assinatura da falha; repetiu, replaneja; esgotou os replanejamentos, vai ao humano |
 | Ético ou legal | o Executor usa `sinalizar` |
 
@@ -150,7 +154,23 @@ humano revisar o caso.
 
 ## Limites conhecidos da v0
 
-- A guarda é do Python: código nativo fora dos eventos de auditoria escaparia. Na v1, o Executor
-  roda em contêiner sem rede.
+- Isolamento do Executor, por sistema:
+
+  | | Linux | Windows |
+  |---|---|---|
+  | Escrever, apagar ou mudar fora da pasta | sistema | sistema |
+  | Sobrar processo depois do fim | sistema | sistema |
+  | Alcançar outros processos | sistema | sistema (escrita) |
+  | Rede | sistema | **só a guarda** |
+  | Ler pastas de `AGENTES_LEITURA_PROIBIDA` | sistema | **só a guarda** |
+
+  A guarda é uma barreira mais fraca que a do sistema. No Windows, cortar a rede por fora pede uma
+  regra de firewall (administrador) ou mudar permissões da instalação do Python.
+- Nos dois sistemas, o código lê os arquivos que o usuário lê.
+- No Windows, a pasta de trabalho fica com o rótulo de integridade baixa depois da rodada, e a pasta
+  `AppData\LocalLow` do usuário, que o Windows reserva para programas assim, aceita escrita.
+- O Linux precisa do kernel 5.12 ou mais novo e de namespaces de usuário liberados (o Ubuntu 24.04 de
+  mesa e o Docker padrão os restringem). Não há isolamento para macOS. Nesses casos nada roda, a não
+  ser que quem roda o sistema defina `AGENTES_SEM_ISOLAMENTO=1` e aceite ficar só com a guarda.
 - Os testes ocultos do Teste 1 conferem o relatório gerado sobre o arquivo dado; ainda não rodam a
   ferramenta sobre um segundo arquivo, porque a interface de linha de comando é escolha do sistema.

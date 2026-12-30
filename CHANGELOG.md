@@ -2,6 +2,20 @@
 
 ## Ainda não lançado
 
+- **Isolamento do Executor pelo sistema operacional.** Os limites do código que o modelo escreve
+  deixam de depender só da guarda, que roda dentro do processo do script, e passam a ser impostos de
+  fora, para qualquer código e para os filhos dele. No Linux: namespaces de usuário, disco somente
+  leitura fora da pasta de trabalho, rede própria e vazia e filtro de chamadas. No Windows:
+  integridade baixa, job e token sem privilégios. Nada disso pede administrador. A tabela do que cada
+  sistema segura está em "Limites" no README.
+  - Entradas alteradas voltam ao original depois de cada execução, e a execução conta como trava.
+  - O `.git` do projeto fica somente leitura para o código e para as ferramentas do Executor.
+  - Os processos que o script deixar rodando são encerrados, também quando o tempo acaba.
+  - Sem `entrada`, o script recebe a entrada padrão vazia, e não o terminal.
+  - A guarda confere melhor o que os subprocessos recebem.
+  - Novo `Ambiente.executar`, por onde todo código do modelo roda; a avaliação externa usa o mesmo.
+  - **Pode exigir ação:** onde o isolamento não existe (macOS, kernel anterior ao 5.12, namespaces
+    bloqueados) nada roda até quem usa definir `AGENTES_SEM_ISOLAMENTO=1`, que mantém só a guarda.
 - **Cinco defeitos vistos numa rodada real longa de leitura e extração (29/12/2026):**
   - **O trabalho em `.tmp/` parecia sumir entre as etapas.** Ele nunca foi apagado: as listagens que o
     Planejador e o Executor recebem, e a ferramenta `listar_arquivos`, escondiam toda pasta oculta, e

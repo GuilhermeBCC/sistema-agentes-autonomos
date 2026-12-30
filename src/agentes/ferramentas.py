@@ -305,6 +305,8 @@ class Caixa:
         if p is None:
             self.travas_na_etapa += 1
             return ResultadoFerramenta("[TRAVA] escrita fora da pasta de trabalho é proibida", erro=True)
+        if ".git" in p.relative_to(self.amb.pasta).parts:
+            return ResultadoFerramenta("a pasta .git do projeto é somente leitura", erro=True)
         if self.amb.protegido(p):
             return ResultadoFerramenta("arquivos de entrada são somente leitura; escreva uma cópia com outro nome", erro=True)
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -344,6 +346,8 @@ class Caixa:
         p = self.amb.dentro(e["caminho"])
         if p is None or not p.exists():
             return ResultadoFerramenta("arquivo inexistente ou fora da pasta", erro=True)
+        if ".git" in p.relative_to(self.amb.pasta).parts:
+            return ResultadoFerramenta("a pasta .git do projeto é somente leitura", erro=True)
         p.unlink()
         return ResultadoFerramenta(f"excluído: {e['caminho']} (arquivo criado pela própria tarefa)")
 

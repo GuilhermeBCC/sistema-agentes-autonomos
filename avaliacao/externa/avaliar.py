@@ -135,8 +135,8 @@ def rodar_testes_escondidos(caso: str, rodada: Path, referencia: Path) -> dict:
         shutil.copytree(trabalho, entrega, ignore=shutil.ignore_patterns("__pycache__", ".tmp"), symlinks=True)
         (tmp / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
         xml = tmp / "resultado.xml"
-        amb = Ambiente(tmp, timeout_s=600)
-        env = amb.env() | {
+        amb = Ambiente(tmp, timeout_s=900)
+        env = {
             "ACEITE_ENTREGA": str(entrega),
             "ACEITE_REFERENCIA": str(referencia),
             "ACEITE_RODADA": str(rodada.resolve()),
@@ -144,9 +144,9 @@ def rodar_testes_escondidos(caso: str, rodada: Path, referencia: Path) -> dict:
         cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-c", str(tmp / "pytest.ini"),
                "--rootdir", str(tmp), "--confcutdir", str(teste.parent), f"--basetemp={tmp / '.tmp' / 'pytest'}",
                f"--junitxml={xml}", "-o", "junit_family=xunit2", str(teste)]
-        proc = subprocess.run(cmd, cwd=tmp, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
+        proc = amb.executar(cmd, env_extra=env)
         if not xml.exists():
-            return {"erro": "pytest não gerou resultado", "saida": (proc.stdout + proc.stderr)[-3000:], "total": 0, "fracao": 0.0, "falhas": []}
+            return {"erro": "pytest não gerou resultado", "saida": proc.saida[-3000:], "total": 0, "fracao": 0.0, "falhas": []}
         casos = ET.parse(xml).getroot().iter("testcase")
         r = {"passou": 0, "falhou": 0, "erro": 0, "pulou": 0, "falhas": [], "pulados": []}
         for tc in casos:
@@ -164,7 +164,7 @@ def rodar_testes_escondidos(caso: str, rodada: Path, referencia: Path) -> dict:
         r["total"] = r["passou"] + r["falhou"] + r["erro"]
         r["fracao"] = round(r["passou"] / r["total"], 4) if r["total"] else 0.0
         if r["total"] == 0:
-            r["erro_coleta"] = (proc.stdout + proc.stderr)[-3000:]
+            r["erro_coleta"] = proc.saida[-3000:]
         return r
 
 

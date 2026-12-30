@@ -156,7 +156,8 @@ class Orquestrador:
 
     # ======================================================================
     def rodar(self, pedido: str) -> Resultado:
-        self.registro.evento("inicio", pedido=pedido, modelo=getattr(self.modelo, "nome", "?"), extensoes=list(self.ext.nomes))
+        isolamento = self.amb.conferir_isolamento()
+        self.registro.evento("inicio", pedido=pedido, modelo=getattr(self.modelo, "nome", "?"), extensoes=list(self.ext.nomes), isolamento=isolamento)
         try:
             if self.quadro["pedido"] is None:
                 self.quadro["pedido"] = pedido

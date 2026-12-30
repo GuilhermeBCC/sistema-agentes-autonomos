@@ -31,8 +31,8 @@ def _formas(amb, codigo):
 
 
 def test_roda_isolado_de_verdade(amb):
-    (amb.pasta / "json.py").write_text("raise SystemExit('módulo plantado')\n", encoding="utf-8")
-    codigo = "import sys, json\nprint(sys.flags.isolated, sys.argv[1:], __name__, json.dumps('ok'))\n"
+    (amb.pasta / "colorsys.py").write_text("raise SystemExit('módulo plantado')\n", encoding="utf-8")
+    codigo = "import sys, json, colorsys\nprint(sys.flags.isolated, sys.argv[1:], __name__, json.dumps('ok'))\n"
     for args in _formas(amb, codigo):
         r = amb.rodar_python([*args, "um", "dois"])
         assert r.codigo == 0 and "1 ['um', 'dois'] __main__ \"ok\"" in r.saida, r.texto()

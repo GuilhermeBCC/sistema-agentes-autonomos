@@ -30,7 +30,7 @@ recusa, com mensagem clara, uma extensão de outra versão.
 
 ## O que nunca muda numa versão MENOR ou de CORREÇÃO
 
-As travas fixas (pagamentos, contratos, envios a terceiros, exclusões) e a guarda do Executor
+As travas fixas (pagamentos, contratos, envios a terceiros, exclusões) e o isolamento e a guarda do Executor
 só podem ficar mais rígidas. Nenhuma atualização afrouxa uma trava sem uma versão MAIOR anunciada.
 
 ## Como lançar uma versão

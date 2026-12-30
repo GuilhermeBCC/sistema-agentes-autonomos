@@ -1,22 +1,23 @@
 """Guarda do Executor: carregada em todo processo Python que o Executor roda.
 
-Usa um audit hook (PEP 578), que não pode ser removido pelo próprio código depois de
-instalado. É a parte física das travas: mesmo que o modelo escreva um script que tente
-enviar e-mail, apagar uma entrada ou escrever fora da pasta de trabalho, a operação falha.
+Usa um audit hook (PEP 578): quando um script tenta enviar e-mail, apagar uma entrada ou escrever
+fora da pasta de trabalho, a operação falha com uma mensagem clara, que chega ao modelo e ao humano.
 
-Limites conhecidos (v1: rodar o Executor em contêiner sem rede): código nativo que não
-passa pelos eventos de auditoria do Python.
+Quem impõe os limites é o sistema operacional, por fora do processo: confinar_linux.py e
+confinar_windows.py. A guarda é o aviso e a segunda barreira.
 
 No Windows, bibliotecas comuns (o colorama, que o pytest usa, e o Click) carregam a kernel32
 por ctypes só para falar com o console. A guarda libera exatamente isso: DLLs do sistema pelo
 nome curto e uma lista fechada de funções de console. Qualquer outra DLL, outra função (criar
 arquivo, processo, socket) ou acesso direto à memória continua bloqueado.
 """
+import sys as _sys
+
 import _thread
+import builtins as _builtins
 import json as _json
 import ntpath as _ntpath
 import os as _os
-import sys as _sys
 
 _WINDOWS = _sys.platform == "win32"
 _norm = _os.path.normcase  # no Windows, C:\\Pasta e c:\\pasta são o mesmo caminho
@@ -28,9 +29,13 @@ _OCULTOS = tuple(_norm(_os.path.realpath(p)) for p in _json.loads(_os.environ.ge
 _NULOS = frozenset({_norm(_os.path.realpath(_os.devnull)), _norm("\\\\.\\nul")} if _WINDOWS else {"/dev/null"})
 _PIPE_WINDOWS = _norm("\\\\.\\pipe\\")
 _PYTHON = _os.path.realpath(_sys.executable)
+_EXECUTAVEL = _norm(_os.path.abspath(_sys.executable))
+_PREFIXO = _norm(_os.path.realpath(_sys.prefix))
 _GUARDA_DIR = _os.path.dirname(_os.path.abspath(__file__))
 _LOCAIS = {"127.0.0.1", "::1", "localhost"}
 _FLAGS_PROIBIDAS = {"-I", "-E", "-S", "-s"}
+# o que define a guarda de um filho: precisa chegar a ele igual ao daqui
+_VARIAVEIS = {n: _os.environ.get(n) for n in ("AGENTES_PASTA_TRABALHO", "AGENTES_PROTEGIDOS", "AGENTES_LEITURA_PROIBIDA")}
 _ESCRITA = _os.O_WRONLY | _os.O_RDWR | _os.O_CREAT | _os.O_TRUNC | _os.O_APPEND
 # acesso de escrita no CreateFile do Windows: GENERIC_WRITE, GENERIC_ALL, FILE_WRITE_DATA,
 # FILE_APPEND_DATA, DELETE, WRITE_DAC, WRITE_OWNER
@@ -169,8 +174,18 @@ def _dividir_linha_windows(linha):
     return args
 
 
+def _achar(prog):
+    """Onde está o programa pedido: um nome sem pasta é procurado no PATH, como o sistema faz."""
+    if _os.sep in prog or "/" in prog:
+        return _os.path.abspath(prog)
+    for d in _os.environ.get("PATH", "").split(_os.pathsep):
+        if d and _os.path.isfile(_os.path.join(d, prog)):
+            return _os.path.join(d, prog)
+    return None
+
+
 def _checar_programa(executavel, argv, windows=_WINDOWS):
-    """Só o Python, sem as flags que desligam a guarda. Devolve o motivo do bloqueio ou None."""
+    """Só o Python instalado, sem as flags que desligam a guarda. Devolve o motivo do bloqueio ou None."""
     if isinstance(argv, (str, bytes)):
         lista = _dividir_linha_windows(argv) if windows else [argv]
     else:
@@ -180,6 +195,9 @@ def _checar_programa(executavel, argv, windows=_WINDOWS):
     nome = (_ntpath if windows else _os.path).basename(_os.fsdecode(prog) if isinstance(prog, bytes) else str(prog)).lower()
     if not (rp == _norm(_PYTHON) or nome.startswith("python")):
         return f"subprocesso proibido: {prog} (só Python, com a mesma guarda)"
+    achado = _achar(_os.fsdecode(prog)) if windows == _WINDOWS and prog else None
+    if achado and _norm(achado) != _EXECUTAVEL and (_dentro(_norm(achado)) or not _os.path.basename(_os.path.realpath(achado)).lower().startswith("python")):
+        return f"subprocesso proibido: {prog} (não é o Python instalado)"
     if _desliga_a_guarda(lista[1:]):
         return "subprocesso Python sem a guarda (-I, -E, -S, -s) é proibido; tire a opção ou rode direto com `python -I` pela ferramenta ou pela verificação"
     return None
@@ -209,6 +227,24 @@ def _desliga_a_guarda(args):
     return False
 
 
+def _checar_ambiente(env):
+    """O filho precisa receber a mesma guarda e as mesmas regras. Devolve o motivo do bloqueio ou None."""
+    env = _os.environ if env is None else env
+    try:
+        d = {_os.fsdecode(k): _os.fsdecode(v) for k, v in dict(env).items()}
+    except Exception:
+        return "subprocesso com ambiente ilegível é proibido"
+    caminhos = [c for c in d.get("PYTHONPATH", "").split(_os.pathsep) if c]
+    if _GUARDA_DIR not in caminhos or d.get("PYTHONHOME") or any(d.get(n) != v for n, v in _VARIAVEIS.items()):
+        return "subprocesso com ambiente que remove a guarda é proibido"
+    for c in caminhos:
+        if c != _GUARDA_DIR and any(
+            _os.path.isfile(_os.path.join(c, n + ".py")) or _os.path.isfile(_os.path.join(c, n, "__init__.py")) for n in _CARREGADOS
+        ):
+            return f"subprocesso com um módulo no lugar da biblioteca padrão é proibido: {c}"
+    return None
+
+
 def _host(endereco):
     if isinstance(endereco, tuple) and endereco:
         return str(endereco[0])
@@ -220,7 +256,9 @@ def _hook(evento, args):
         _bloquear(f"leitura proibida: {args[0]} (pasta fora do alcance do Executor)")
     if evento in ("socket.connect", "socket.sendto", "socket.sendmsg"):
         endereco = args[1] if len(args) > 1 else None
-        if isinstance(endereco, (str, bytes)):  # socket de arquivo local (AF_UNIX)
+        if isinstance(endereco, (str, bytes)):  # socket de arquivo local (AF_UNIX): só um da própria tarefa
+            if not _dentro(_caminho(endereco)):
+                _bloquear("sem acesso a sockets locais de outros programas")
             return
         if _host(endereco) not in _LOCAIS:
             _bloquear("sem rede: envios para fora só pelo portão (ferramenta enviar_email etc.)")
@@ -244,8 +282,14 @@ def _hook(evento, args):
             _bloquear(f"mover arquivo de entrada ou de fora da pasta: {args[0]}")
         if not _destino_escrita_ok(destino):
             _bloquear(f"destino fora da pasta de trabalho: {destino}")
-    elif evento in ("os.chmod", "os.chown", "os.link", "os.symlink"):
+    elif evento == "import":  # com caminho no segundo argumento, é código nativo sendo carregado
+        rp = _caminho(args[1]) if len(args) > 1 and args[1] else None
+        if _dentro(rp) and not rp.startswith(_PREFIXO + _os.sep):
+            _bloquear(f"código nativo da pasta de trabalho: {args[1]}")
+    elif evento in ("os.chmod", "os.chown", "os.link", "os.symlink", "os.mkdir", "os.utime"):
         alvo = args[1] if evento in ("os.link", "os.symlink") else args[0]
+        if evento == "os.mkdir" and _os.path.isdir(alvo):
+            return  # já existe: o próprio sistema responde isso
         if not _destino_escrita_ok(alvo):
             _bloquear(f"{evento} fora da pasta de trabalho")
     elif evento == "subprocess.Popen":
@@ -253,8 +297,9 @@ def _hook(evento, args):
         motivo = _checar_programa(executavel, argv)
         if motivo:
             _bloquear(motivo)
-        if env is not None and _GUARDA_DIR not in str(env.get("PYTHONPATH", "") if hasattr(env, "get") else ""):
-            _bloquear("subprocesso com ambiente que remove a guarda é proibido")
+        motivo = _checar_ambiente(env)
+        if motivo:
+            _bloquear(motivo)
         if _WINDOWS:
             quadro = _sys._getframe(1)
             if quadro.f_code is _LANCADOR:
@@ -262,6 +307,7 @@ def _hook(evento, args):
     elif evento in ("os.posix_spawn", "os.exec"):
         prog, argv = args[0], args[1]
         motivo = _checar_programa(prog, list(argv or []) if not isinstance(argv, (str, bytes)) else argv)
+        motivo = motivo or _checar_ambiente(args[2] if len(args) > 2 else None)
         if motivo:
             _bloquear(f"{evento} proibido: {motivo}")
     elif evento == "_winapi.CreateProcess":
@@ -285,5 +331,22 @@ def _hook(evento, args):
         _bloquear(f"{evento}: sem rede no Executor")
 
 
+def _instalar():
+    """Instala o gancho com uma cópia própria das funções e do estado deste módulo."""
+    funcao = type(_hook)
+    meu = globals()
+    copia = dict(meu, __builtins__=dict(vars(_builtins)))
+    for nome, v in meu.items():
+        if isinstance(v, funcao) and v.__globals__ is meu:
+            copia[nome] = funcao(v.__code__, copia, nome, v.__defaults__, v.__closure__)
+    _sys.addaudithook(copia["_hook"])
+
+
+# os módulos que um processo Python já carregou quando a guarda entra
+_CARREGADOS = frozenset({n.partition(".")[0] for n in _sys.modules} - {"__main__"} | {"sitecustomize", "usercustomize"})
+
 if __name__ == "sitecustomize":  # os testes importam este arquivo com outro nome, sem instalar o gancho
-    _sys.addaudithook(_hook)
+    _instalar()
+    # a pasta de trabalho entra logo depois da guarda, como se estivesse no PYTHONPATH; no modo isolado, não
+    if not _sys.flags.isolated and _GUARDA_DIR in _sys.path and _os.environ.get("AGENTES_PASTA_TRABALHO"):
+        _sys.path.insert(_sys.path.index(_GUARDA_DIR) + 1, _os.path.realpath(_os.environ["AGENTES_PASTA_TRABALHO"]))

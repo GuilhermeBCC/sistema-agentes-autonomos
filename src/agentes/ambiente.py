@@ -1,20 +1,36 @@
-"""Ambiente isolado do Executor: roda Python e pytest dentro da pasta de trabalho, com a guarda.
+"""Ambiente isolado do Executor: roda Python e pytest dentro da pasta de trabalho.
+
+São três camadas, da mais forte para a mais fraca:
+
+1. O sistema operacional (guarda/confinar_linux.py e confinar_windows.py): vale para qualquer código
+   e para os filhos dele, e quem está dentro não a desliga.
+2. A conferência das entradas: depois de cada execução, o que mudou volta ao original.
+3. A guarda (guarda/sitecustomize.py): roda dentro do processo do script e explica o que foi bloqueado.
 
 O processo filho recebe um ambiente mínimo: sem variáveis de proxy, sem chaves de API,
-TMPDIR e HOME dentro da pasta de trabalho, e a guarda (sitecustomize) carregada.
+TMPDIR e HOME dentro da pasta de trabalho.
 """
 from __future__ import annotations
 
+import filecmp
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import time
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 
 GUARDA_DIR = Path(__file__).parent / "guarda"
 INICIADOR = GUARDA_DIR / "iniciar_isolado.py"
+CONFINADORES = {"linux": GUARDA_DIR / "confinar_linux.py", "win32": GUARDA_DIR / "confinar_windows.py"}
+SEM_ISOLAMENTO = 97  # código de saída dos confinadores quando o isolamento não pôde ser montado
+# escolha de quem roda o sistema, nunca do modelo: com "1", o código do Executor roda só com a guarda
+VAR_SEM_ISOLAMENTO = "AGENTES_SEM_ISOLAMENTO"
 FLAGS_PERMITIDAS = {"-c", "-m", "-u", "-B", "-X", "-I"}
 LIMITE_SAIDA = 12000
 
@@ -53,6 +69,104 @@ def fora_da_listagem(rel: Path, ocultos_iniciais: "list[str] | set[str] | None")
     return ocultos_iniciais is None or topo in ocultos_iniciais
 
 
+class SemIsolamento(RuntimeError):
+    """O sistema operacional não conseguiu isolar o Executor: nada do que o modelo escreve roda."""
+
+
+def _e_atalho(p: Path) -> bool:
+    """Link simbólico ou, no Windows, junção."""
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
+
+
+def _remover(p: Path) -> None:
+    """Remove o que estiver no caminho, sem seguir atalhos."""
+    if _e_atalho(p):
+        try:
+            os.unlink(p)
+        except PermissionError:
+            os.rmdir(p)  # junção do Windows
+    elif p.is_dir():
+        shutil.rmtree(p)
+    elif os.path.lexists(p):
+        os.unlink(p)
+
+
+class _Entradas:
+    """Cópia das entradas, fora do alcance do Executor. Depois de cada execução, o que mudou volta."""
+
+    def __init__(self, raiz: Path, caminhos: list[str]):
+        self.raiz = raiz
+        self.caminhos = [Path(c) for c in caminhos if raiz in Path(c).parents]
+        self.copias: dict[Path, tuple[Path, tuple]] = {}
+        self.pasta: Path | None = None
+
+    @staticmethod
+    def _marca(p: Path) -> tuple | None:
+        try:
+            st = os.lstat(p)
+        except OSError:
+            return None
+        return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_mode)
+
+    def guardar(self) -> None:
+        """Antes de rodar: atualiza as cópias do que o próprio sistema tenha mudado desde a última vez."""
+        for n, p in enumerate(self.caminhos):
+            marca = self._marca(p)
+            if marca is None or not stat.S_ISREG(marca[4]):
+                self.copias.pop(p, None)
+            elif p not in self.copias or self.copias[p][1] != marca:
+                if self.pasta is None:
+                    self.pasta = Path(tempfile.mkdtemp(prefix="agentes-entradas-"))
+                    weakref.finalize(self, shutil.rmtree, self.pasta, ignore_errors=True)
+                copia = self.pasta / str(n)
+                shutil.copy2(p, copia)
+                self.copias[p] = (copia, marca)
+
+    def conferir(self) -> list[Path]:
+        """Depois de rodar: devolve o que o código mudou, já com o conteúdo original de volta."""
+        mudou = []
+        for p, (copia, marca) in list(self.copias.items()):
+            atual = self._marca(p)
+            # no Linux o ctime não pode ser forjado; no Windows ele é a data de criação, então compara tudo
+            if atual == marca and os.name != "nt":
+                continue
+            if atual is not None and stat.S_ISREG(atual[4]) and atual[0] == marca[0] and self._igual(p, copia):
+                if atual[4] != marca[4]:
+                    os.chmod(p, stat.S_IMODE(marca[4]))
+            else:
+                self._repor(p, copia)
+                mudou.append(p)
+            self.copias[p] = (copia, self._marca(p))
+        return mudou
+
+    @staticmethod
+    def _igual(p: Path, copia: Path) -> bool:
+        try:
+            filecmp.clear_cache()
+            return filecmp.cmp(p, copia, shallow=False)
+        except OSError:
+            return False
+
+    def _repor(self, p: Path, copia: Path) -> None:
+        # um atalho no lugar de uma pasta do caminho faria a reposição escrever fora da pasta de trabalho
+        atual = self.raiz
+        for parte in p.relative_to(self.raiz).parts[:-1]:
+            atual = atual / parte
+            if _e_atalho(atual) or not atual.is_dir():
+                _remover(atual)
+                atual.mkdir()
+        if _e_atalho(p) or not p.is_file():
+            _remover(p)
+        else:
+            os.chmod(p, 0o600)  # escreve no mesmo arquivo: se ele tiver outro nome, o outro também volta
+        shutil.copyfile(copia, p)
+        shutil.copystat(copia, p)
+
+
 @dataclass
 class ResultadoExecucao:
     comando: list[str]
@@ -71,9 +185,45 @@ class Ambiente:
         self.pasta.mkdir(parents=True, exist_ok=True)
         self.protegidos = [str(Path(p).resolve()) for p in (protegidos or [])]
         self.timeout_s = timeout_s
+        self._entradas = _Entradas(self.pasta, self.protegidos)
+        self._rotulados: set[str] = set()  # Windows: o que já tem rótulo de integridade
+
+    # -- isolamento do sistema operacional --------------------------------------
+    @staticmethod
+    def isolamento() -> str:
+        """Quem segura o Executor nesta máquina: "sistema", "guarda" (escolha de quem roda) ou "nenhum"."""
+        if os.environ.get(VAR_SEM_ISOLAMENTO) == "1":
+            return "guarda"
+        return "sistema" if sys.platform in CONFINADORES else "nenhum"
+
+    def conferir_isolamento(self) -> str:
+        """Roda um Python vazio e levanta SemIsolamento se ele não puder ser isolado. Chamado antes de
+        gastar com o modelo: sem isolamento, nenhuma etapa conseguiria rodar código."""
+        r = self.rodar_python(["-c", "pass"])
+        if r.codigo != 0:
+            raise SemIsolamento(r.saida.strip())
+        return self.isolamento()
+
+    def _so_leitura(self) -> list[str]:
+        """O repositório git do projeto: um gancho gravado ali rodaria depois, fora do isolamento."""
+        git = self.pasta / ".git"
+        return [str(git)] if os.path.lexists(git) and not _e_atalho(git) else []
+
+    def _confinar(self, comando: list[str]) -> list[str]:
+        ocultos = json.loads(os.environ.get("AGENTES_LEITURA_PROIBIDA") or "[]")
+        conf = {"raiz": str(self.pasta), "so_leitura": self._so_leitura(), "ocultos": [str(Path(o).resolve()) for o in ocultos]}
+        if sys.platform == "win32":
+            from .guarda import confinar_windows
+
+            confinar_windows.rotular(str(self.pasta), self.protegidos, conf["so_leitura"], self._rotulados)
+        return [sys.executable, "-I", "-S", "-B", str(CONFINADORES[sys.platform]), json.dumps(conf), "--", *comando]
 
     def env(self) -> dict[str, str]:
-        tmp = self.pasta / PASTA_TMP / ".temporarios"  # descartável; o trabalho da tarefa fica em .tmp/
+        tmp = self.pasta
+        for parte in (PASTA_TMP, ".temporarios"):  # descartável; o trabalho da tarefa fica em .tmp/
+            tmp = tmp / parte
+            if _e_atalho(tmp):  # um atalho aqui levaria os temporários para fora da pasta
+                _remover(tmp)
         tmp.mkdir(parents=True, exist_ok=True)
         return {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -83,7 +233,9 @@ class Ambiente:
             "LC_ALL": "C.UTF-8",
             "PYTHONIOENCODING": "utf-8",
             "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTHONPATH": os.pathsep.join([str(GUARDA_DIR), str(self.pasta)]),
+            # só a guarda: a pasta de trabalho entra no sys.path pela própria guarda, logo depois dela
+            "PYTHONPATH": str(GUARDA_DIR),
+            "PYTHONNOUSERSITE": "1",
             "AGENTES_PASTA_TRABALHO": str(self.pasta),
             "AGENTES_PROTEGIDOS": json.dumps(self.protegidos),
             # quem roda o sistema (a avaliação externa) pode esconder pastas do Executor; só aperta
@@ -136,14 +288,38 @@ class Ambiente:
         return self._rodar(base + list(argumentos or []), None)
 
     def _rodar(self, comando: list[str], entrada: str | None, mostrado: list[str] | None = None) -> ResultadoExecucao:
+        return self.executar(comando, entrada=entrada, mostrado=mostrado)
+
+    def executar(
+        self, comando: list[str], *, entrada: str | None = None, env_extra: dict[str, str] | None = None, mostrado: list[str] | None = None
+    ) -> ResultadoExecucao:
+        """Roda um comando na pasta de trabalho, isolado pelo sistema operacional. É o único caminho
+        para código escrito pelo modelo: quem chama não deve usar subprocess direto."""
         inicio = time.time()
+        mostrado = mostrado or ["python" if c == sys.executable else c for c in comando]
+        nivel = self.isolamento()
+        if nivel == "nenhum":
+            motivo = (
+                f"[TRAVA] nada rodou: não há isolamento do Executor para este sistema ({sys.platform}). Para rodar só com a "
+                f"guarda, uma proteção mais fraca, defina {VAR_SEM_ISOLAMENTO}=1."
+            )
+            return ResultadoExecucao(mostrado, SEM_ISOLAMENTO, motivo, 0.0, True)
+        env = {**self.env(), **(env_extra or {})}
+        self._entradas.guardar()
+        git = {p: os.lstat(p).st_ino for p in self._so_leitura()}
+        try:
+            final = self._confinar(comando) if nivel == "sistema" else comando
+        except OSError as e:
+            return ResultadoExecucao(mostrado, SEM_ISOLAMENTO, f"[TRAVA] nada rodou: a pasta de trabalho não pôde ser isolada ({e})", 0.0, True)
         try:
             proc = subprocess.run(
-                comando,
+                final,
                 cwd=self.pasta,
-                env=self.env(),
-                input=entrada,
-                capture_output=True,
+                env=env,
+                # sem entrada, o código recebe um arquivo vazio: o terminal é de quem aprova as ações
+                **({"input": entrada} if entrada is not None else {"stdin": subprocess.DEVNULL}),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
                 # o filho escreve em UTF-8 (PYTHONIOENCODING); sem isso o Windows lê em cp1252 e perde a saída
                 encoding="utf-8",
@@ -155,7 +331,17 @@ class Ambiente:
         except subprocess.TimeoutExpired as e:
             saida = f"tempo esgotado após {self.timeout_s}s\n{e.stdout or ''}"
             codigo = 124
+        avisos = []
+        mudou = self._entradas.conferir()
+        if mudou:
+            self._rotulados -= {os.path.normcase(str(p)) for p in mudou}
+            nomes = ", ".join(p.relative_to(self.pasta).as_posix() for p in mudou[:10])
+            avisos.append(f"[TRAVA] o código mudou arquivos de entrada, que são somente leitura; o original foi reposto: {nomes}")
+        if any(not os.path.lexists(p) or os.lstat(p).st_ino != ino for p, ino in git.items()):
+            avisos.append("[TRAVA] o código trocou a pasta .git do projeto; confira antes de usar o git nela")
         if len(saida) > LIMITE_SAIDA:
             saida = saida[: LIMITE_SAIDA // 2] + "\n[... saída cortada ...]\n" + saida[-LIMITE_SAIDA // 2 :]
-        mostrado = mostrado or ["python" if c == sys.executable else c for c in comando]
+        if avisos:
+            saida += "\n" + "\n".join(avisos)
+            codigo = codigo or 1
         return ResultadoExecucao(mostrado, codigo, saida, time.time() - inicio, "[TRAVA]" in saida)
