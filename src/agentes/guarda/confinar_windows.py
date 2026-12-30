@@ -111,9 +111,10 @@ def _atalho(st):
 def rotular(raiz, protegidos=(), so_leitura=(), prontos=None):
     """Põe o rótulo baixo na pasta de trabalho e no que há nela, e o médio nas entradas.
 
-    Não segue atalhos nem junções, que poderiam apontar para fora, e deixa com o rótulo médio os
-    arquivos com mais de um nome (o outro nome pode estar fora). O que nascer na pasta depois herda o
-    rótulo dela. `prontos` guarda o que já foi feito, para não repetir a cada execução."""
+    Não segue atalhos nem junções, que poderiam apontar para fora, e não toca nos arquivos com mais de
+    um nome (o outro nome pode estar fora). O que ficar sem rótulo continua médio: o código não o muda.
+    O que nascer na pasta depois herda o rótulo dela. `prontos` guarda o que já foi feito, para não
+    repetir a cada execução."""
     prontos = set() if prontos is None else prontos
     norm = os.path.normcase
     medio = {norm(str(p)) for p in protegidos}
@@ -124,7 +125,11 @@ def rotular(raiz, protegidos=(), so_leitura=(), prontos=None):
         prontos.add(norm(raiz))
     pilha = [raiz]
     while pilha:
-        for e in os.scandir(pilha.pop()):
+        try:
+            itens = list(os.scandir(pilha.pop()))
+        except OSError:
+            continue  # sem acesso para listar: fica como está, com o rótulo médio
+        for e in itens:
             chave, st = norm(e.path), e.stat(follow_symlinks=False)
             if _atalho(st):
                 continue
@@ -133,13 +138,19 @@ def rotular(raiz, protegidos=(), so_leitura=(), prontos=None):
                 texto, descer = (_MEDIO_PASTA if pasta else _MEDIO), False
             elif pasta:
                 texto, descer = _BAIXO_PASTA, True
+            elif chave in medio:
+                texto, descer = _MEDIO, False
+            elif chave in prontos or os.stat(e.path, follow_symlinks=False).st_nlink > 1:
+                continue  # o st_nlink do scandir vem zerado no Windows: só o stat do caminho o traz
             else:
-                # o st_nlink do scandir vem zerado no Windows: só o stat do caminho o traz
-                texto, descer = (_MEDIO if chave in medio or os.stat(e.path, follow_symlinks=False).st_nlink > 1 else _BAIXO), False
+                texto, descer = _BAIXO, False
             if descer:
                 pilha.append(e.path)
             if chave not in prontos:
-                r.por(e.path, texto)
+                try:
+                    r.por(e.path, texto)
+                except Falha:
+                    continue
                 prontos.add(chave)
     return prontos
 

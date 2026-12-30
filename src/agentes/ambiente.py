@@ -25,7 +25,7 @@ import weakref
 from dataclasses import dataclass
 from pathlib import Path
 
-GUARDA_DIR = Path(__file__).parent / "guarda"
+GUARDA_DIR = Path(__file__).resolve().parent / "guarda"
 INICIADOR = GUARDA_DIR / "iniciar_isolado.py"
 CONFINADORES = {"linux": GUARDA_DIR / "confinar_linux.py", "win32": GUARDA_DIR / "confinar_windows.py"}
 SEM_ISOLAMENTO = 97  # código de saída dos confinadores quando o isolamento não pôde ser montado
