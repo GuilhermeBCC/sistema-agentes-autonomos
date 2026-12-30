@@ -31,8 +31,9 @@ ESQUEMA_PLANO = {
                     "verificacao": {"type": "string"},
                     "depende_de": {"type": "array", "items": {"type": "string"}},
                     "ferramentas": {"type": "array", "items": {"type": "string", "enum": FERRAMENTAS_DE_ETAPA}},
+                    "final": {"type": "boolean", "description": "true se a etapa fecha a entrega a partir do que as outras produziram"},
                 },
-                "required": ["id", "descricao", "criterio", "verificacao", "depende_de", "ferramentas"],
+                "required": ["id", "descricao", "criterio", "verificacao", "depende_de", "ferramentas", "final"],
                 "additionalProperties": False,
             },
         },
@@ -106,6 +107,33 @@ def validar_plano(plano: dict, ferramentas: list[str] | None = None, verificacoe
     if not isinstance(plano.get("suposicoes"), list):
         erros.append("falta a lista de suposições (pode ser vazia)")
     return erros
+
+
+MAX_DESCRICAO, MAX_CRITERIO, MAX_SUPOSICOES, MAX_SUPOSICAO = 700, 400, 10, 300
+
+
+def excessos_do_plano(plano: dict, entrega_e_codigo: bool = True) -> list[str]:
+    """O que faz um plano válido ser maior que a tarefa. Cada texto do plano volta ao modelo em toda
+    chamada seguinte, então o excesso custa várias vezes. Não invalida o plano: o Planejador recebe
+    a lista uma vez e o que vier depois vale."""
+    excessos = []
+    for e in plano.get("etapas") or []:
+        for campo, limite in (("descricao", MAX_DESCRICAO), ("criterio", MAX_CRITERIO)):
+            n = len(str(e.get(campo) or ""))
+            if n > limite:
+                excessos.append(f"etapa {e['id']}: {campo} com {n} caracteres (limite {limite}); diga o que fazer, não como")
+        if not entrega_e_codigo and str(e.get("verificacao") or "").split()[:1] == ["pytest"]:
+            excessos.append(
+                f"etapa {e['id']}: a entrega não é código, e a verificação pede uma suíte de testes; confira o próprio arquivo "
+                "entregue, com uma verificação do projeto ou um `python -c` curto"
+            )
+    sup = plano.get("suposicoes") or []
+    if len(sup) > MAX_SUPOSICOES:
+        excessos.append(f"{len(sup)} suposições (limite {MAX_SUPOSICOES}); deixe as que mudam a entrega e não repita as já registradas")
+    longas = [s.get("tema", "?") for s in sup if len(str(s.get("texto") or "")) > MAX_SUPOSICAO]
+    if longas:
+        excessos.append(f"suposições com mais de {MAX_SUPOSICAO} caracteres: {', '.join(longas)}")
+    return excessos
 
 
 def ordem_topologica(etapas: list[dict]) -> list[str] | None:

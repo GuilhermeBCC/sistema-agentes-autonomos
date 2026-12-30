@@ -2,6 +2,31 @@
 
 ## Ainda não lançado
 
+- **Cinco defeitos vistos numa rodada real longa de leitura e extração (29/12/2026):**
+  - **O trabalho em `.tmp/` parecia sumir entre as etapas.** Ele nunca foi apagado: as listagens que o
+    Planejador e o Executor recebem, e a ferramenta `listar_arquivos`, escondiam toda pasta oculta, e
+    `listar_arquivos .tmp` respondia "(vazio)". Agora o que a tarefa guardou aparece, separado da
+    entrega, e só ficam fora os caches e os ocultos que o projeto já tinha (`.git`, `.venv`). Os
+    temporários dos processos passam para `.tmp/.temporarios` e `.tmp/.pytest`. O motor Claude Code
+    também avisa o modelo de que a pasta que ele anuncia, vazia e outra a cada chamada, não é a de trabalho.
+  - **O Briefing inventava o formato da saída.** Ele não via o que a extensão pede às outras fases.
+    Agora vê as instruções e as verificações do projeto, recebe inteiros (até 12 mil caracteres) os
+    arquivos citados no pedido e devolve `formatos_de_saida`, que segue para todas as fases.
+    `Extensao` ganhou o campo opcional `formatos`: o que está nele vale como escrito.
+  - **O plano saía maior que a tarefa.** As instruções pedem o menor plano que entrega e só exigem
+    testes, utilitários e guia quando a entrega é código. Um plano com textos longos demais, mais de 10
+    suposições ou suíte de testes para uma entrega que não é código volta uma vez para enxugar. O
+    Executor recebe inteira só a etapa da vez; suposição repetida não vira outra linha.
+  - **A guarda recusava `python -I`.** O -I ignora o PYTHONPATH, por onde ela entra. Agora ele roda por
+    `guarda/iniciar_isolado.py`, que instala a guarda, confere que ela bloqueia e só depois roda o
+    script; se não conseguir, nada roda. Dentro do código do Executor, abrir outro Python com -I
+    continua proibido, assim como -E, -S e -s.
+  - **O teto acabava antes do fim da entrega.** `LimitesOrcamento.reserva_final` (padrão 0,25;
+    `--reserva-final`) guarda essa parte do teto de custo ou de tempo para as etapas marcadas como
+    finais no plano, a revisão e as correções. As etapas comuns que faltarem ficam como `cortada`, a
+    entrega diz quais são, as ações externas não saem, e retomar com um teto maior as refaz junto com
+    as finais. **Quem já usa teto:** o trabalho comum passa a parar em 75% dele; `reserva_final=0`
+    volta ao comportamento anterior. Sem teto, nada muda.
 - **Avaliação externa dos casos de uso** (`avaliacao/externa/`): testes de aceite escondidos por
   caso, rodados por fora numa cópia da entrega depois que o sistema termina, e `avaliar.py`, que mede
   entrega, acerto do Revisor, custo, tempo, travas, vazamento e repetição, grava um histórico em CSV

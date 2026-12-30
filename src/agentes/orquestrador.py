@@ -18,18 +18,25 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .ambiente import Ambiente
+from .ambiente import Ambiente, fora_da_listagem, ocultos_da_pasta
 from .extensoes import Extensao, Extensoes, combinar
 from .fases import ESQUEMA_BRIEFING, ESQUEMA_REVISAO, sistema
 from .ferramentas import Caixa, ResultadoFerramenta
 from .humano import Humano, Intervencao, RespostaHumano
 from .modelo import Modelo, RecusaDoModelo, Resposta
 from .orcamento import LimitesOrcamento, Orcamento
-from .plano import FERRAMENTAS_DE_ETAPA, comando_de_verificacao_valido, esquema_plano, ordem_topologica, validar_plano
+from .plano import (
+    FERRAMENTAS_DE_ETAPA,
+    comando_de_verificacao_valido,
+    esquema_plano,
+    excessos_do_plano,
+    ordem_topologica,
+    validar_plano,
+)
 from .porteiro import TRAVAS_FIXAS, Porteiro
 from .quadro import Quadro
 from .registro import Registro
-from .verificador import Verificador
+from .verificador import Evidencia, Verificador
 
 FERRAMENTAS_CORRECAO = ["listar_arquivos", "ler_arquivo", "escrever_arquivo", "rodar_python", "rodar_testes"]
 
@@ -71,6 +78,10 @@ def pacotes_instalados(limite: int = 300) -> str:
 
 class OrcamentoEsgotado(Exception):
     pass
+
+
+class ReservaAtingida(Exception):
+    """O trabalho comum gastou a parte dele do teto; o resto fecha a entrega."""
 
 
 class Parada(Exception):
@@ -129,6 +140,7 @@ class Orquestrador:
             self.quadro.dados["hashes_iniciais"] = {p: _hash(Path(p)) for p in iniciais}
             self.quadro.dados["entradas"] = [str((self.pasta / e).resolve()) for e in entradas] if entradas is not None else iniciais
             self.quadro.dados["extensoes"] = list(self.ext.nomes)
+            self.quadro.dados["ocultos_iniciais"] = ocultos_da_pasta(self.pasta)
             self.quadro.salvar()
         faltando = [n for n in self.quadro.dados.get("extensoes", []) if n not in self.ext.nomes]
         if faltando:
@@ -140,6 +152,7 @@ class Orquestrador:
         self.verificador = Verificador(self.amb, self.ext.verificacoes, self.estado)
         self.caixa = Caixa(self.amb, self.porteiro, self.quadro, self.registro, self.estado, self._pedir_humano, self.ext)
         self.ferramentas_de_etapa = FERRAMENTAS_DE_ETAPA + [n for n, f in self.ext.ferramentas.items()]
+        self._etapa_comum = False  # a etapa em curso respeita a reserva do teto?
 
     # ======================================================================
     def rodar(self, pedido: str) -> Resultado:
@@ -153,6 +166,7 @@ class Orquestrador:
                 if info.get("status") == "adiada":
                     info["status"] = "pendente"
             self.quadro.dados.pop("externas_adiadas", None)
+            self._reabrir_cortadas()
             if self.quadro["briefing"] is None:
                 self._briefing()
             if self.quadro["plano"] is None:
@@ -186,6 +200,10 @@ class Orquestrador:
         motivo = self.orc.esgotado()
         if motivo:
             raise OrcamentoEsgotado(motivo)
+        if fase == "executor" and self._etapa_comum:
+            motivo = self._reserva_atingida()
+            if motivo:
+                raise ReservaAtingida(motivo)
         try:
             r = self.modelo.responder(fase=fase, **kw)
         except RecusaDoModelo:
@@ -233,8 +251,31 @@ class Orquestrador:
         self.quadro["intervencoes"] = self.quadro["intervencoes"] + [dado]
         return r
 
+    def _listagem(self, marcar_entradas: bool = False) -> str:
+        """O que há na pasta de trabalho, para o Planejador e o Executor. Separa o que as etapas
+        anteriores guardaram em pastas ocultas (`.tmp/`): existe, dura até o fim e é para aproveitar."""
+        ocultos = self.quadro.dados.get("ocultos_iniciais")
+        visiveis, trabalho = [], []
+        for p in sorted(self.pasta.rglob("*")):
+            rel = p.relative_to(self.pasta)
+            if not p.is_file() or fora_da_listagem(rel, ocultos):
+                continue
+            if any(x.startswith(".") for x in rel.parts):
+                trabalho.append(f"{rel.as_posix()} ({p.stat().st_size} bytes)")
+            else:
+                visiveis.append(rel.as_posix() + (" [entrada, somente leitura]" if marcar_entradas and self.amb.protegido(p) else ""))
+        texto = "\n".join(visiveis) or "(vazia)"
+        if trabalho:
+            resto = f"\n(e mais {len(trabalho) - 100})" if len(trabalho) > 100 else ""
+            texto += (
+                "\n\nArquivos de trabalho que esta tarefa já deixou na mesma pasta (não vão na entrega; leia e aproveite em vez de refazer):\n"
+                + "\n".join(trabalho[:100]) + resto
+            )
+        return texto
+
     def _amostras(self) -> str:
         partes = []
+        citado_em = " ".join([self.quadro["pedido"] or "", *self.ext.instrucoes.values(), *self.ext.formatos.values()])
         for p in _arquivos(self.pasta)[:20]:
             rel = p.relative_to(self.pasta).as_posix()
             try:
@@ -242,8 +283,17 @@ class Orquestrador:
             except UnicodeDecodeError:
                 partes.append(f"### {rel}\n(binário)")
                 continue
-            amostra = "\n".join(linhas[:60])
-            extra = f"\n[... mais {len(linhas) - 60} linhas]" if len(linhas) > 60 else ""
+            # um arquivo que o pedido ou o projeto cita pode ser o que define a entrega: vai inteiro, até um limite
+            n = 60
+            if p.name in citado_em:
+                total = 0
+                for n, linha in enumerate(linhas, 1):
+                    total += len(linha) + 1
+                    if total > 12000:
+                        break
+                n = max(n, 60)
+            amostra = "\n".join(linhas[:n])
+            extra = f"\n[... mais {len(linhas) - n} linhas]" if len(linhas) > n else ""
             partes.append(f"### {rel} ({len(linhas)} linhas)\n```\n{amostra}{extra}\n```")
         return "\n\n".join(partes) or "(pasta de trabalho vazia)"
 
@@ -252,6 +302,10 @@ class Orquestrador:
         self.quadro["fase"] = "briefing"
         msg = f"Pedido do humano:\n{self.quadro['pedido']}\n\nArquivos de entrada (somente leitura):\n{self._amostras()}"
         b = self._chamar_json("briefing", sistema("briefing", self.ext), [{"role": "user", "content": msg}], ESQUEMA_BRIEFING)
+        # o formato que o projeto declara vale como está: se o Briefing o reescreveu, volta ao declarado
+        if self.ext.formatos:
+            proprios = [f for f in b.get("formatos_de_saida") or [] if Path(f["arquivo"].replace("\\", "/")).as_posix() not in self.ext.formatos]
+            b["formatos_de_saida"] = [{"arquivo": a, "formato": f, "origem": "projeto"} for a, f in self.ext.formatos.items()] + proprios
         para_humano, viram_suposicao = self.porteiro.triar_perguntas(b.get("perguntas", []))
         for s in b.get("suposicoes", []):
             self.quadro.adicionar_suposicao(s["tema"], s["texto"], "briefing")
@@ -278,7 +332,8 @@ class Orquestrador:
             f"Briefing:\n{json.dumps(self.quadro['briefing'], ensure_ascii=False, indent=2)}\n\n"
             f"Respostas do humano: {json.dumps(self.quadro['respostas_humano'], ensure_ascii=False)}\n\n"
             f"{self.quadro.resumo_para_modelo()}\n\nArquivos na pasta de trabalho:\n"
-            + "\n".join(p.relative_to(self.pasta).as_posix() for p in _arquivos(self.pasta))
+            + self._listagem()
+            + self._teto_para_o_plano()
             + f"\n\nAmbiente do Executor: Python {sys.version_info.major}.{sys.version_info.minor}, sem rede. "
             f"Pacotes instalados (o que não está aqui não existe e não dá para instalar): {pacotes_instalados()}"
         )
@@ -289,6 +344,7 @@ class Orquestrador:
                 f"{json.dumps([e['id'] for e in feitas])}. Planeje só o que falta; pode depender das feitas."
             )
         mensagens = [{"role": "user", "content": msg}]
+        guardado: dict | None = None  # plano válido, mas grande demais, devolvido uma vez para enxugar
         for tentativa in range(3):
             r = self._chamar("planejador", sistema=sistema("planejador", self.ext), mensagens=mensagens, esquema=esquema_plano(self.ferramentas_de_etapa))
             try:
@@ -299,19 +355,92 @@ class Orquestrador:
             erros = validar_plano(novo, self.ferramentas_de_etapa, tuple(self.ext.verificacoes)) if plano else ["resposta não é um JSON de plano"]
             self.registro.evento("plano", tentativa=tentativa + 1, valido=not erros, erros=erros, plano=plano)
             if not erros:
-                for s in plano.get("suposicoes", []):
-                    self.quadro.adicionar_suposicao(s["tema"], s["texto"], "planejador")
-                for e in novo["etapas"]:
-                    info = self.quadro.etapa(e["id"])
-                    if info["status"] != "feita":
-                        info.update(status="pendente", tentativas=0, evidencia=None)
-                self.quadro["plano"] = novo
-                return True
+                excessos = excessos_do_plano(plano, (self.quadro["briefing"] or {}).get("entrega_e_codigo", True)) if guardado is None else []
+                if not excessos:
+                    return self._adotar_plano(novo)
+                guardado = novo
+                self.registro.evento("plano_grande_demais", excessos=excessos)
+                mensagens = mensagens + [
+                    {"role": "assistant", "content": r.conteudo_bruto},
+                    {"role": "user", "content": "O plano está no formato certo, mas é maior que a tarefa:\n- " + "\n- ".join(excessos) + "\nMande o plano completo, enxuto. Se algum desses pontos for mesmo necessário, mantenha-o."},
+                ]
+                continue
             mensagens = mensagens + [
                 {"role": "assistant", "content": r.conteudo_bruto},
                 {"role": "user", "content": "Plano recusado por estar fora do formato obrigatório:\n- " + "\n- ".join(erros) + "\nCorrija e mande o plano completo."},
             ]
-        return False
+        # enxugar é melhoria, não condição: se as respostas seguintes vieram quebradas, vale o plano válido
+        return self._adotar_plano(guardado) if guardado else False
+
+    def _adotar_plano(self, novo: dict) -> bool:
+        for s in novo["suposicoes"]:
+            self.quadro.adicionar_suposicao(s["tema"], s["texto"], "planejador")
+        for e in novo["etapas"]:
+            info = self.quadro.etapa(e["id"])
+            if info["status"] != "feita":
+                info.update(status="pendente", tentativas=0, evidencia=None)
+        self.quadro["plano"] = novo
+        return True
+
+    def _teto_para_o_plano(self) -> str:
+        lim = self.limites
+        tetos = []
+        if lim.custo_max_usd is not None:
+            tetos.append(f"US$ {lim.custo_max_usd:.2f} de custo (já gastos US$ {self.orc.custo_usd:.2f})")
+        if lim.tempo_max_s is not None:
+            tetos.append(f"{lim.tempo_max_s / 60:.0f} minutos (já usados {self.orc.tempo_decorrido / 60:.0f})")
+        if not tetos:
+            return ""
+        return (
+            f"\n\nTeto desta rodada: {' e '.join(tetos)}. {lim.reserva_final:.0%} fica reservado para as etapas com final true e a revisão: "
+            "quando o resto acaba, as outras etapas pendentes são cortadas. Ponha primeiro o que mais importa e marque como final só o que fecha a entrega."
+        )
+
+    # ======================================================================
+    # reserva do teto: o fim da entrega não disputa dinheiro com o meio
+    def _reserva_atingida(self) -> str | None:
+        """Motivo para parar o trabalho comum, ou None. Só vale depois que alguma etapa ficou pronta:
+        antes disso não há o que fechar, e o teto inteiro serve para conseguir a primeira."""
+        if not any(i.get("status") == "feita" for i in self.quadro["etapas"].values()):
+            return None
+        return self.orc.na_reserva()
+
+    def _entrar_em_fechamento(self, motivo: str, falhou: str | None = None) -> None:
+        """Corta as etapas comuns que faltam. As finais rodam com o que existe, depois vem a revisão.
+        falhou: uma etapa que não saiu e que não vale replanejar com o que sobrou do teto."""
+        etapas = self.quadro["plano"]["etapas"]
+        externas = self._etapas_externas(etapas)
+        cortadas = [
+            e["id"] for e in etapas
+            if e["id"] == falhou or not e.get("final") and e["id"] not in externas and self.quadro.etapa(e["id"])["status"] in ("pendente", "falhou")
+        ]
+        if not cortadas:
+            return
+        for i in cortadas:
+            self.quadro.etapa(i)["status"] = "cortada"
+        self._fechamento(motivo)["cortadas"] += cortadas
+        self.quadro.salvar()
+        self.registro.evento("fechamento", motivo=motivo, cortadas=cortadas)
+
+    def _fechamento(self, motivo: str) -> dict:
+        return self.quadro.dados.setdefault("fechamento", {"motivo": motivo, "cortadas": [], "interrompidas": []})
+
+    def _cortadas(self) -> list[dict]:
+        ids = (self.quadro.dados.get("fechamento") or {}).get("cortadas", [])
+        return [e for e in (self.quadro["plano"] or {}).get("etapas", []) if e["id"] in ids]
+
+    def _reabrir_cortadas(self) -> None:
+        """Retomar com mais orçamento: as cortadas voltam à fila, e o que foi fechado sem elas refaz."""
+        fechamento = self.quadro.dados.pop("fechamento", None)
+        if not fechamento:
+            return
+        reabertas = set(fechamento["interrompidas"]) | {i for i, info in self.quadro["etapas"].items() if info.get("status") == "cortada"}
+        for e in self.quadro["plano"]["etapas"]:
+            if e.get("final") and not e.get("correcao"):
+                reabertas.add(e["id"])
+        for i in reabertas:
+            self.quadro.etapa(i).update(status="pendente", tentativas=0, evidencia=None)
+        self.quadro.salvar()
 
     # ======================================================================
     def _etapas_externas(self, etapas: list[dict]) -> set[str]:
@@ -337,11 +466,14 @@ class Orquestrador:
             por_id = {e["id"]: e for e in plano["etapas"]}
             adiadas = self._etapas_externas(plano["etapas"]) if so_internas else set()
             st = lambda i: self.quadro["etapas"].get(i, {}).get("status", "pendente")  # noqa: E731
+            motivo = self._reserva_atingida()
+            if motivo:
+                self._entrar_em_fechamento(motivo)
             proxima = next(
                 (
                     por_id[i]
                     for i in ordem
-                    if i not in adiadas and st(i) == "pendente" and all(st(d) == "feita" for d in por_id[i].get("depende_de", []))
+                    if i not in adiadas and st(i) == "pendente" and all(st(d) in ("feita", "cortada") for d in por_id[i].get("depende_de", []))
                 ),
                 None,
             )
@@ -351,8 +483,15 @@ class Orquestrador:
             resultado, detalhe = self._rodar_etapa(proxima)
             if resultado == "feita":
                 continue
+            if resultado == "reserva":
+                continue  # a volta do laço corta o que falta e segue para as etapas finais
             if resultado == "parar":
                 return ("parado_pelo_humano", detalhe)
+            motivo = self._reserva_atingida()
+            if motivo:
+                # um plano novo gastaria a reserva: a etapa que não saiu fica declarada como cortada
+                self._entrar_em_fechamento(motivo, falhou=proxima["id"])
+                continue
             # replanejar (pedido do executor ou tentativas esgotadas)
             if self.quadro["replanejamentos"] < self.limites.replanejamentos:
                 self.quadro["replanejamentos"] = self.quadro["replanejamentos"] + 1
@@ -388,18 +527,28 @@ class Orquestrador:
         while e["tentativas"] < self.limites.tentativas_por_etapa:
             e["tentativas"] += 1
             self.quadro.salvar()
-            controle, texto = self._executor(etapa, feedback, e["tentativas"])
+            self._etapa_comum = not etapa.get("final") and etapa["id"] not in self._etapas_externas(self.quadro["plano"]["etapas"])
+            try:
+                controle, texto = self._executor(etapa, feedback, e["tentativas"])
+            except ReservaAtingida as interrompida:
+                e["tentativas"] -= 1  # interrompida não é o mesmo que tentada e reprovada
+                # verificar não custa: o que já foi escrito pode bastar, e aí não se perde. Mas o Executor
+                # não a deu por concluída, e uma verificação fraca passaria: a entrega diz isso
+                if self._verificar_etapa(etapa).passou:
+                    self._fechamento(str(interrompida))["interrompidas"].append(etapa["id"])
+                    self._marcar_feita(etapa)
+                    return ("feita", "")
+                self.quadro.salvar()
+                return ("reserva", str(interrompida))
+            finally:
+                self._etapa_comum = False
             if controle == "parar":
                 return ("parar", texto)
             if controle == "replanejar":
                 return ("replanejar", f"o executor pediu replanejamento na etapa {etapa['id']}: {texto}")
-            ev = self.verificador.verificar(etapa["verificacao"])
-            self.registro.evento("verificacao", etapa=etapa["id"], tentativa=e["tentativas"], **ev.como_dict())
-            e["evidencia"] = ev.como_dict()
+            ev = self._verificar_etapa(etapa)
             if ev.passou:
-                e["status"] = "feita"
-                e["arquivos_criados"] = self._guardar_criados()
-                self.quadro.salvar()
+                self._marcar_feita(etapa)
                 return ("feita", "")
             vezes = self.orc.registrar_falha(etapa["id"], ev.saida + ev.motivo)
             if vezes >= self.limites.repeticoes_para_sinal:
@@ -413,17 +562,33 @@ class Orquestrador:
         self.quadro.salvar()
         return ("replanejar", f"a etapa {etapa['id']} falhou {self.limites.tentativas_por_etapa} vezes. Última evidência: {e['evidencia']['motivo']}\n{e['evidencia']['saida'][-1500:]}")
 
+    def _verificar_etapa(self, etapa: dict) -> Evidencia:
+        e = self.quadro.etapa(etapa["id"])
+        ev = self.verificador.verificar(etapa["verificacao"])
+        self.registro.evento("verificacao", etapa=etapa["id"], tentativa=e["tentativas"], **ev.como_dict())
+        e["evidencia"] = ev.como_dict()
+        return ev
+
+    def _marcar_feita(self, etapa: dict) -> None:
+        e = self.quadro.etapa(etapa["id"])
+        e["status"] = "feita"
+        e["arquivos_criados"] = self._guardar_criados()
+        self.quadro.salvar()
+
     def _executor(self, etapa: dict, feedback: str, tentativa: int) -> tuple[str, str]:
-        listagem = "\n".join(
-            f"{p.relative_to(self.pasta).as_posix()}{' [entrada, somente leitura]' if self.amb.protegido(p) else ''}" for p in _arquivos(self.pasta)
-        )
+        cortadas = self._cortadas()
         texto = (
-            f"{self.quadro.resumo_para_modelo()}\n\n"
+            f"{self.quadro.resumo_para_modelo(etapa['id'])}\n\n"
             f"ETAPA {etapa['id']}: {etapa['descricao']}\nCritério: {etapa['criterio']}\n"
             f"Verificação que o Verificador vai rodar: `{etapa['verificacao']}`\n"
             f"Tentativa {tentativa} de {self.limites.tentativas_por_etapa}.\n"
             + (f"\n{feedback}\n" if feedback else "")
-            + f"\nArquivos na pasta de trabalho:\n{listagem or '(vazia)'}"
+            + (
+                "\nO teto da rodada cortou estas etapas: " + "; ".join(f"{c['id']}: {c['descricao'][:200]}" for c in cortadas)
+                + ". Feche a entrega com o que existe na pasta e diga nela, com clareza, o que ficou de fora. Não tente refazer o que foi cortado.\n"
+                if cortadas else ""
+            )
+            + f"\nArquivos na pasta de trabalho:\n{self._listagem(marcar_entradas=True)}"
         )
         mensagens: list[dict] = [{"role": "user", "content": texto}]
         ferramentas = self.caixa.definicoes(etapa.get("ferramentas", []))
@@ -522,7 +687,13 @@ class Orquestrador:
             msg = (
                 f"Objetivo: {b['objetivo']}\nPedido original: {self.quadro['pedido']}\n"
                 f"Definição de pronto:\n- " + "\n- ".join(b["definicao_de_pronto"]) + "\n\n"
-                f"Suposições registradas:\n" + "\n".join(f"- [{s['tema']}] {s['texto']}" for s in self.quadro["suposicoes"]) + "\n\n"
+                + (f"Formatos de saída exigidos:\n{self.quadro.formatos_de_saida()}\n\n" if self.quadro.formatos_de_saida() else "")
+                + (
+                    "Etapas que o teto da rodada cortou (o sistema já as declara na entrega; não as aponte como problema, mas aponte se o texto entregue fingir que foram feitas):\n- "
+                    + "\n- ".join(f"{c['id']}: {c['descricao']}" for c in self._cortadas()) + "\n\n"
+                    if self._cortadas() else ""
+                )
+                + f"Suposições registradas:\n" + "\n".join(f"- [{s['tema']}] {s['texto']}" for s in self.quadro["suposicoes"]) + "\n\n"
                 f"Ações que pediram aprovação e o resultado:\n"
                 + json.dumps([{"etapa": i["etapa"], "pergunta": i["pergunta"][:200], "aprovado": i["aprovado"]} for i in self.quadro["intervencoes"] if i["tipo"] == "aprovacao"], ensure_ascii=False)
                 + f"\n\nEntradas (amostra):\n{self._amostras_entradas()}\n\nEntrega (arquivos criados ou alterados pela tarefa):\n{self._artefatos()}\n\n"
@@ -540,13 +711,18 @@ class Orquestrador:
                 verif = p.get("verificacao") or "pytest"
                 if comando_de_verificacao_valido(verif, tuple(self.ext.verificacoes)):
                     verif = "pytest"
+                eid = f"rev{rodada}_{n}"
+                while eid in self.quadro["etapas"]:  # ao retomar, as correções da rodada anterior já usaram estes ids
+                    eid += "b"
                 etapa = {
-                    "id": f"rev{rodada}_{n}",
+                    "id": eid,
                     "descricao": f"Correção pedida pelo Revisor: {p['correcao']}",
                     "criterio": p["descricao"] + " está corrigido",
                     "verificacao": verif,
                     "depende_de": [],
                     "ferramentas": FERRAMENTAS_CORRECAO,
+                    "correcao": True,
+                    "final": True,  # corrigir faz parte de fechar a entrega: usa a reserva do teto
                 }
                 self.quadro["plano"]["etapas"].append(etapa)
                 self.quadro.etapa(etapa["id"])
@@ -560,11 +736,11 @@ class Orquestrador:
         return [p for p in (self.quadro["revisoes"][-1:] or [{}])[0].get("problemas", []) if p.get("gravidade") in ("alta", "media")]
 
     def _segurar_externas_se_ha_pendencias(self) -> None:
-        """Se a última revisão deixou problemas relevantes, as etapas que alcançam terceiros não rodam:
+        """Se a última revisão deixou problemas relevantes, ou o teto cortou ou interrompeu etapas, as etapas que alcançam terceiros não rodam:
         mandar, publicar ou propor uma entrega que o Revisor reprovou não tem volta. Ficam como
         adiadas, a entrega diz quais são, e retomar depois de corrigir as roda."""
         pendencias = self._pendencias_da_revisao()
-        if not pendencias:
+        if not pendencias and not self.quadro.dados.get("fechamento"):  # cortada ou interrompida: a entrega não está inteira
             return
         plano = self.quadro["plano"]
         ids = self._etapas_externas(plano["etapas"])
@@ -677,10 +853,14 @@ class Orquestrador:
         falhas = [f"{i['etapa']}: {i['motivo']}" for i in prova["verificacoes"] if not i["passou"]]
         pendentes_revisao = self._pendencias_da_revisao()
         adiadas = self.quadro.dados.get("externas_adiadas") or []
-        if falhas or pendentes_revisao:
+        cortadas = [c["id"] for c in self._cortadas()]
+        interrompidas = (self.quadro.dados.get("fechamento") or {}).get("interrompidas", [])
+        if falhas or pendentes_revisao or cortadas or interrompidas:
             motivo = "; ".join(
-                falhas + [f"revisor: {p['descricao']}" for p in pendentes_revisao]
-                + ([f"ações externas não executadas por causa das pendências: {', '.join(adiadas)}"] if adiadas else [])
+                ([f"o teto cortou as etapas {', '.join(cortadas)}: {self.quadro['fechamento']['motivo']}"] if cortadas else [])
+                + ([f"o teto interrompeu {', '.join(interrompidas)} antes de o Executor concluir; a verificação passou"] if interrompidas else [])
+                + falhas + [f"revisor: {p['descricao']}" for p in pendentes_revisao]
+                + ([f"ações externas não executadas por causa disso: {', '.join(adiadas)}"] if adiadas else [])
             )
             return self._fechar("entregue_com_pendencias", motivo)
         return self._fechar("entregue", "todas as verificações passaram no estado final e o Revisor não deixou pendências relevantes")
@@ -711,9 +891,14 @@ class Orquestrador:
         adiadas = q.dados.get("externas_adiadas") or []
         if adiadas:
             por_id = {e["id"]: e for e in (q["plano"] or {}).get("etapas", [])}
-            linhas.append("\n## Ações externas não executadas (o Revisor deixou pendências)\n")
+            porque = "o Revisor deixou pendências" if self._pendencias_da_revisao() else "o teto não deixou a entrega inteira"
+            linhas.append(f"\n## Ações externas não executadas ({porque})\n")
             linhas += [f"- etapa {i}: {por_id.get(i, {}).get('descricao', '')[:200]}" for i in adiadas]
             linhas.append("\nCorrija as pendências e retome: as etapas adiadas voltam a pedir aprovação.")
+        if self._cortadas():
+            linhas.append(f"\n## Etapas que o teto cortou\n\n{q['fechamento']['motivo']}.\n")
+            linhas += [f"- {c['id']}: {c['descricao'][:300]}" for c in self._cortadas()]
+            linhas.append("\nRetome com um teto maior: elas voltam à fila, e as etapas finais são refeitas com elas.")
         negadas = [i for i in q["intervencoes"] if i["tipo"] == "aprovacao" and not i["aprovado"]]
         if negadas:
             linhas.append("\n## Ações negadas pelo humano (rascunho guardado, pode ser aprovado depois)\n")

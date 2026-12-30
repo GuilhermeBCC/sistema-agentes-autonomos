@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .ambiente import Ambiente
+from .ambiente import Ambiente, fora_da_listagem
 from .extensoes import Contexto, Extensoes, Saida
 from .humano import Intervencao, RespostaHumano
 from .porteiro import SINAIS, TRAVAS_FIXAS, Porteiro
@@ -33,7 +33,7 @@ S = {"type": "string"}
 LISTA = {"type": "array", "items": {"type": "string"}}
 
 FERRAMENTAS = {
-    "listar_arquivos": _f("listar_arquivos", "Lista arquivos da pasta de trabalho (recursivo, até 300).", {"caminho": S}, []),
+    "listar_arquivos": _f("listar_arquivos", "Lista arquivos da pasta de trabalho (recursivo, até 300), inclusive os que etapas anteriores deixaram em .tmp/.", {"caminho": S}, []),
     "ler_arquivo": _f("ler_arquivo", "Lê um arquivo de texto da pasta de trabalho.", {"caminho": S}, ["caminho"]),
     "escrever_arquivo": _f(
         "escrever_arquivo",
@@ -270,15 +270,22 @@ class Caixa:
         base = self.amb.dentro(e.get("caminho") or ".")
         if base is None or not base.exists():
             return ResultadoFerramenta("caminho fora da pasta de trabalho ou inexistente", erro=True)
-        itens = []
+        itens, fora = [], 0
+        ocultos = self.quadro.dados.get("ocultos_iniciais")
+        # quem pede uma pasta oculta pelo nome (.github, .tmp) vê o que há nela
+        pediu_oculta = any(parte.startswith(".") for parte in base.relative_to(self.amb.pasta).parts)
         for p in sorted(base.rglob("*")):
             rel = p.relative_to(self.amb.pasta)
-            if any(parte.startswith(".") or parte == "__pycache__" for parte in rel.parts):
+            if not p.is_file():
                 continue
-            if p.is_file():
+            if fora_da_listagem(p.relative_to(base) if pediu_oculta else rel, ocultos):
+                fora += 1
+            else:
                 itens.append(f"{rel.as_posix()} ({p.stat().st_size} bytes){' [entrada, somente leitura]' if self.amb.protegido(p) else ''}")
             if len(itens) >= 300:
                 break
+        if fora:
+            itens.append(f"({fora} arquivos ocultos ou de cache não mostrados)")
         return ResultadoFerramenta("\n".join(itens) or "(vazio)")
 
     def _t_ler_arquivo(self, e: dict, etapa: dict) -> ResultadoFerramenta:

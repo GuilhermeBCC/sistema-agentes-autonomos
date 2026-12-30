@@ -55,6 +55,12 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--modelo", default="claude-opus-5-5")
         sp.add_argument("--esforco", default="high", choices=["low", "medium", "high", "xhigh", "max"])
         sp.add_argument("--custo-max", type=float, default=None, help="teto de custo em US$ (padrão: sem teto)")
+        sp.add_argument(
+            "--reserva-final",
+            type=float,
+            default=LimitesOrcamento.reserva_final,
+            help="fração do teto guardada para as etapas finais, a revisão e as correções (padrão: %(default)s; 0 desliga)",
+        )
         sp.add_argument("--tentativas", type=int, default=3)
         sp.add_argument(
             "--extensao",
@@ -80,8 +86,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Não consegui carregar a extensão {ref}: {e}", file=sys.stderr)
             return 2
 
-    limites = LimitesOrcamento(tentativas_por_etapa=a.tentativas, custo_max_usd=a.custo_max)
     try:
+        limites = LimitesOrcamento(tentativas_por_etapa=a.tentativas, custo_max_usd=a.custo_max, reserva_final=a.reserva_final)
         orq = Orquestrador(
             _modelo(a.motor, a.modelo, a.esforco), HumanoTerminal(), Path(a.pasta), Path(a.estado) if a.estado else None, limites, extensoes=extensoes
         )

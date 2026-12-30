@@ -181,7 +181,7 @@ def _checar_programa(executavel, argv, windows=_WINDOWS):
     if not (rp == _norm(_PYTHON) or nome.startswith("python")):
         return f"subprocesso proibido: {prog} (só Python, com a mesma guarda)"
     if _desliga_a_guarda(lista[1:]):
-        return "subprocesso Python sem a guarda (-I, -E, -S, -s) é proibido"
+        return "subprocesso Python sem a guarda (-I, -E, -S, -s) é proibido; tire a opção ou rode direto com `python -I` pela ferramenta ou pela verificação"
     return None
 
 

@@ -167,7 +167,9 @@ def test_guarda_permite_o_trabalho_normal(amb):
 
 
 def test_flags_que_desligam_a_guarda_sao_recusadas(amb):
-    assert amb.rodar_python(["-I", "-c", "print(1)"]).trava
+    # o -I é aceito, mas por outro caminho, com a guarda: ver tests/test_python_isolado.py
+    for flag in ("-E", "-S", "-s"):
+        assert amb.rodar_python([flag, "-c", "print(1)"]).trava
     assert amb.rodar_python(["-c", "print(1)", "-I"]).codigo == 0  # depois do -c é argumento do script
 
 

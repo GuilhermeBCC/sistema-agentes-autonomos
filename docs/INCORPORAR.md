@@ -53,7 +53,8 @@ Uma extensão reúne o que é do seu projeto. Tudo é opcional:
 | `travas` | Funções `(nome, entrada) -> motivo ou None` | se devolverem um motivo, a ação para e espera aprovação |
 | `sinais` | Tipos extras de sinal ruim para `sinalizar` | vão ao humano como os do núcleo |
 | `verificacoes` | Checagens próprias que o Planejador pode usar como critério de etapa | rodam no lugar de `pytest`/`python` naquela etapa |
-| `instrucoes` | Texto extra por fase (`briefing`, `planejador`, `executor`, `revisor`) | vem depois das regras do núcleo, nunca no lugar delas |
+| `instrucoes` | Texto extra por fase (`briefing`, `planejador`, `executor`, `revisor`) | vem depois das regras do núcleo, nunca no lugar delas. O Briefing também lê as das outras fases, para definir o "pronto" com o que o projeto pede |
+| `formatos` | O formato de cada arquivo da entrega: `{"saida/itens.csv": "colunas, na ordem: codigo, nome, origem"}` | entra no briefing como está escrito, e todas as fases o recebem; se o modelo o reescrever, vale o seu |
 
 O `efeito` de cada ferramenta diz o que ela faz no mundo:
 

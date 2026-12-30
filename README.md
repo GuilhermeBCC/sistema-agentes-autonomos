@@ -31,7 +31,7 @@ Quadro de estado (presente) · Registro (histórico) · Orçamento (tentativas, 
 | Porteiro | `porteiro.py`, `guarda/sitecustomize.py` | Trava fixa no código para pagamentos, contratos, envios a terceiros e exclusões; sinais de alerta observáveis para o resto. |
 | Quadro de estado | `quadro.py` → `<estado>/quadro.json` | Plano, status, suposições, decisões, intervenções. Toda retomada parte dele. |
 | Registro | `registro.py` → `<estado>/registro.jsonl` | Um evento por linha, só cresce. |
-| Orçamento | `orcamento.py` | Tentativas por etapa, replanejamentos, detector de repetição, custo e tempo. Sem teto de custo por padrão ("o necessário para concluir"). |
+| Orçamento | `orcamento.py` | Tentativas por etapa, replanejamentos, detector de repetição, custo e tempo. Sem teto de custo por padrão ("o necessário para concluir"). Com teto (`--custo-max`), uma parte fica reservada para fechar a entrega (`--reserva-final`, 25%): quando o resto acaba, as etapas comuns que faltam são cortadas e declaradas, e as etapas finais e a revisão ainda rodam. |
 
 ### As travas não dependem do modelo
 
@@ -67,7 +67,7 @@ Precisa de Python 3.10 ou mais novo e, para rodar com o Claude, do Claude Code i
 git clone https://github.com/GuilhermeBCC/sistema-agentes-autonomos && cd sistema-agentes-autonomos
 python -m venv .venv && source .venv/bin/activate
 pip install -e .
-pytest            # 94 testes, sem rede e sem custo (modelo simulado)
+pytest            # a suíte inteira, sem rede e sem custo (modelo simulado)
 ```
 
 ## Com que o sistema fala com o Claude

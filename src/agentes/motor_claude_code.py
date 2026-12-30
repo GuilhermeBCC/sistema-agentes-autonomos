@@ -35,6 +35,14 @@ Ferramentas disponíveis (nome, descrição, parâmetros em JSON Schema):
 """
 
 
+# o `claude` roda numa pasta vazia, outra a cada chamada, e a anuncia ao modelo como a pasta atual. No
+# piloto de 29/12/2026 ele a tomou pela pasta de trabalho e concluiu que o trabalho anterior sumira
+AVISO_PASTAS = """
+
+## Pastas
+A pasta atual e a pasta temporária ou de rascunho (scratchpad) que o seu ambiente anuncia são do programa que chama você: vazias e trocadas a cada chamada. Nenhuma delas é a pasta de trabalho. A pasta de trabalho é uma só, dura a tarefa inteira, e o que há nela é o que as mensagens do LAÇO mostram. Use sempre caminhos relativos a ela e nunca escreva os caminhos anunciados num plano, num arquivo ou numa suposição."""
+
+
 def _esquema_chamadas(nomes: list[str]) -> dict:
     return {
         "type": "object",
@@ -95,10 +103,10 @@ class ClaudeCodeModelo:
             lista = "\n".join(
                 f"- {f['name']}: {f['description']}\n  parâmetros: {json.dumps(f['input_schema'], ensure_ascii=False)}" for f in ferramentas
             )
-            sistema_total = sistema + PROTOCOLO + lista
+            sistema_total = sistema + AVISO_PASTAS + PROTOCOLO + lista
             esquema_saida = _esquema_chamadas(nomes)
         else:
-            sistema_total = sistema + "\n\nResponda só com o JSON no formato pedido."
+            sistema_total = sistema + AVISO_PASTAS + "\n\nResponda só com o JSON no formato pedido."
             esquema_saida = esquema
         cmd = [
             self.executavel, "-p",
