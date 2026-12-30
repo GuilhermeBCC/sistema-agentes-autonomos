@@ -53,14 +53,16 @@ Uma extensão reúne o que é do seu projeto. Tudo é opcional:
 | `travas` | Funções `(nome, entrada) -> motivo ou None` | se devolverem um motivo, a ação para e espera aprovação |
 | `sinais` | Tipos extras de sinal ruim para `sinalizar` | vão ao humano como os do núcleo |
 | `verificacoes` | Checagens próprias que o Planejador pode usar como critério de etapa | rodam no lugar de `pytest`/`python` naquela etapa |
-| `instrucoes` | Texto extra por fase (`briefing`, `planejador`, `executor`, `revisor`) | vem depois das regras do núcleo, nunca no lugar delas |
+| `instrucoes` | Texto extra por fase (`briefing`, `planejador`, `executor`, `revisor`) | vem depois das regras do núcleo, nunca no lugar delas. O Briefing também lê as das outras fases, para definir o "pronto" com o que o projeto pede |
+| `formatos` | O formato de cada arquivo da entrega: `{"saida/itens.csv": "colunas, na ordem: codigo, nome, origem"}` | entra no briefing como está escrito, e todas as fases o recebem; se o modelo o reescrever, vale o seu |
 
 O `efeito` de cada ferramenta diz o que ela faz no mundo:
 
 - `"leitura"`: só lê. Sempre permitida.
 - `"local"`: muda algo só dentro da pasta de trabalho. Precisa estar no plano da etapa.
 - `"externo"`: alcança terceiros ou algo fora da tarefa (publica, envia, paga, apaga). Sempre
-  para no portão e espera aprovação. **É o padrão**: se você não disser o efeito, a ferramenta é
+  para no portão e espera aprovação, e a etapa que a usa só roda depois que o Revisor aprovou a
+  entrega. **É o padrão**: se você não disser o efeito, a ferramenta é
   tratada como a mais arriscada. Depois da aprovação, ela roda de verdade (é código seu).
 
 ### Exemplo: um blog
@@ -112,6 +114,9 @@ agentes.rodar("Escreva o post da semana a partir de notas.md", pasta="trabalho",
 agentes rodar "Escreva o post da semana a partir de notas.md" --pasta trabalho --extensao meu_blog:extensao
 ```
 
+Mais exemplos, em projetos reais (uma biblioteca, uma documentação e um repositório de dados), estão em
+[`exemplos/casos-de-uso/`](../exemplos/casos-de-uso/).
+
 `--extensao modulo:objeto` pode repetir. O objeto pode ser uma `Extensao`, uma lista delas, ou
 uma função sem argumentos que devolve uma delas. O módulo é procurado também na pasta atual.
 
@@ -126,7 +131,7 @@ Isso é de propósito, e tem teste para cada item (`tests/test_extensoes.py`):
   O nome é recusado.
 - Tirar a trava de pagamentos, contratos, envios a terceiros ou exclusões. Uma trava extra só
   consegue **pedir** aprovação; devolver `None` não libera nada.
-- Desligar a guarda do Executor (sem rede, sem escrever fora da pasta, sem apagar entradas).
+- Desligar o isolamento e a guarda do Executor (sem rede, sem escrever fora da pasta, sem apagar entradas).
 - Apagar as regras do núcleo nas instruções: o texto da extensão vem depois, num bloco próprio.
 - Retomar uma rodada sem a extensão com que ela começou: o sistema recusa, porque isso poderia
   tirar travas que o projeto pôs.
@@ -140,7 +145,7 @@ ferramenta sua der erro, o erro volta ao modelo como resultado da ferramenta; o 
   guarda não as cobre: são código seu, de confiança, e o modelo só propõe as chamadas. Declare
   o `efeito` com honestidade. Use `ctx.dentro(caminho)` para não sair da pasta de trabalho.
 - Uma `Verificacao` deve só ler a pasta de trabalho. Não rode por ela código escrito pelo modelo
-  (por exemplo `npm test`): isso rodaria fora da guarda. Para projetos em outras linguagens, o
+  (por exemplo `npm test`): isso rodaria fora do isolamento. Para projetos em outras linguagens, o
   caminho seguro é o Executor em contêiner sem rede, previsto para a v1.
 - Se você escrever o seu próprio canal de aprovação (seção 6), ele decide as aprovações. Um
   canal que aprova tudo sozinho desliga, na prática, a pergunta ao humano.

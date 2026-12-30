@@ -191,10 +191,10 @@ def test_laco_com_extensao_do_exemplo(tmp_path, aprova):
     publicados = list(destino.glob("*.md")) if destino.exists() else []
     if aprova:
         assert len(publicados) == 1
-        assert "Preparado com auxílio de IA." in publicados[0].read_text()  # marca colocada pelo Porteiro
+        assert "Preparado com auxílio de IA." in publicados[0].read_text(encoding="utf-8")  # marca colocada pelo Porteiro
     else:
         assert publicados == []
-    assert json.loads((tmp_path / "estado" / "quadro.json").read_text())["extensoes"] == ["blog"]
+    assert json.loads((tmp_path / "estado" / "quadro.json").read_text(encoding="utf-8"))["extensoes"] == ["blog"]
 
 
 def test_retomar_sem_a_extensao_e_recusado(tmp_path):
@@ -267,4 +267,4 @@ def test_trava_extra_aprovada_executa_a_ferramenta_do_nucleo(tmp_path):
     res = agentes.rodar("x", tmp_path / "t", modelo=ModeloRoteirizado(r), humano=humano, extensoes=[agentes.Extensao("x", travas=(trava,))], estado=tmp_path / "e")
     assert res.status == "entregue", res.motivo
     assert [i.tipo for i in humano.recebidas] == ["aprovacao"]
-    assert (tmp_path / "t" / "publico" / "index.md").read_text() == "oi"
+    assert (tmp_path / "t" / "publico" / "index.md").read_text(encoding="utf-8") == "oi"

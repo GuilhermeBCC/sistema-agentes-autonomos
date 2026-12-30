@@ -6,7 +6,8 @@ Um projeto descreve tudo o que é seu num objeto `Extensao`:
 - travas extras (ações que, naquele projeto, também precisam de aprovação);
 - sinais de alerta extras, que o Executor pode usar em `sinalizar`;
 - verificações próprias, que o Planejador pode usar como critério de etapa;
-- instruções extras para cada fase (acrescentadas depois das instruções do núcleo).
+- instruções extras para cada fase (acrescentadas depois das instruções do núcleo);
+- o formato dos arquivos que a entrega precisa ter, que vale para todas as fases.
 
 Regra que não muda: uma extensão só acrescenta. Ela não substitui ferramentas do núcleo,
 não tira nada das travas fixas (`porteiro.TRAVAS_FIXAS` e a guarda do Executor) e não
@@ -20,7 +21,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Callable, Iterable, Union
 
 VERSAO_API = 1
@@ -147,6 +148,9 @@ class Extensao:
     verificacoes: tuple[Verificacao, ...] = ()
     instrucoes: dict = field(default_factory=dict)  # fase -> texto acrescentado
     api: int = VERSAO_API
+    # arquivo da entrega (relativo à pasta) -> formato exigido, ex.: {"saida/itens.csv": "colunas, na
+    # ordem: id, nome, origem"}. Entra no briefing tal como está escrito aqui: nenhuma fase o reescreve
+    formatos: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -159,10 +163,11 @@ class Extensoes:
     sinais: dict = field(default_factory=dict)
     verificacoes: dict = field(default_factory=dict)  # nome -> Verificacao
     instrucoes: dict = field(default_factory=dict)  # fase -> texto
+    formatos: dict = field(default_factory=dict)  # arquivo -> formato
 
     @property
     def vazia(self) -> bool:
-        return not (self.ferramentas or self.travas or self.sinais or self.verificacoes or self.instrucoes)
+        return not (self.ferramentas or self.travas or self.sinais or self.verificacoes or self.instrucoes or self.formatos)
 
 
 def validar(extensao: Extensao) -> None:
@@ -233,6 +238,16 @@ def combinar(extensoes: Iterable[Extensao] | None) -> Extensoes:
             if not callable(v.executar):
                 erros.append(f"{quem}: a verificação {v.nome!r} não tem função executar")
             final.verificacoes[v.nome] = v
+        for arquivo, formato in dict(ext.formatos).items():
+            rel = PurePosixPath(str(arquivo).replace("\\", "/"))
+            if not str(arquivo).strip() or rel.is_absolute() or ".." in rel.parts or ":" in rel.parts[0]:
+                erros.append(f"{quem}: formato para um caminho fora da pasta de trabalho: {arquivo!r}")
+                continue
+            if not str(formato).strip():
+                erros.append(f"{quem}: formato vazio para {arquivo!r}")
+            if rel.as_posix() in final.formatos:
+                erros.append(f"{quem}: o formato de {arquivo!r} já foi definido por outra extensão")
+            final.formatos[rel.as_posix()] = str(formato).strip()
         for fase, texto in dict(ext.instrucoes).items():
             if fase not in FASES:
                 erros.append(f"{quem}: fase desconhecida nas instruções: {fase!r} (use {FASES})")

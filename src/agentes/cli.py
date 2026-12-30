@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .ambiente import SemIsolamento
 from .extensoes import VERSAO_API, ErroDeExtensao, carregar
 from .humano import HumanoTerminal
 from .orcamento import LimitesOrcamento
@@ -55,6 +56,12 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--modelo", default="claude-opus-5-5")
         sp.add_argument("--esforco", default="high", choices=["low", "medium", "high", "xhigh", "max"])
         sp.add_argument("--custo-max", type=float, default=None, help="teto de custo em US$ (padrão: sem teto)")
+        sp.add_argument(
+            "--reserva-final",
+            type=float,
+            default=LimitesOrcamento.reserva_final,
+            help="fração do teto guardada para as etapas finais, a revisão e as correções (padrão: %(default)s; 0 desliga)",
+        )
         sp.add_argument("--tentativas", type=int, default=3)
         sp.add_argument(
             "--extensao",
@@ -80,8 +87,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Não consegui carregar a extensão {ref}: {e}", file=sys.stderr)
             return 2
 
-    limites = LimitesOrcamento(tentativas_por_etapa=a.tentativas, custo_max_usd=a.custo_max)
     try:
+        limites = LimitesOrcamento(tentativas_por_etapa=a.tentativas, custo_max_usd=a.custo_max, reserva_final=a.reserva_final)
         orq = Orquestrador(
             _modelo(a.motor, a.modelo, a.esforco), HumanoTerminal(), Path(a.pasta), Path(a.estado) if a.estado else None, limites, extensoes=extensoes
         )
@@ -95,7 +102,11 @@ def main(argv: list[str] | None = None) -> int:
         if not pedido:
             print("Nada para retomar nesta pasta de estado.", file=sys.stderr)
             return 2
-    r = orq.rodar(pedido)
+    try:
+        r = orq.rodar(pedido)
+    except SemIsolamento as e:
+        print(f"Não dá para começar: {e}", file=sys.stderr)
+        return 2
     print(f"\nStatus: {r.status}\nMotivo: {r.motivo}\nEntrega: {r.entrega}\nCusto: US$ {r.orcamento['custo_usd']:.4f} em {r.orcamento['chamadas']} chamadas")
     return 0 if r.status == "entregue" else 1
 

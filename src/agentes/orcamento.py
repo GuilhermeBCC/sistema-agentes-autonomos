@@ -29,6 +29,13 @@ class LimitesOrcamento:
     custo_max_usd: float | None = None
     tempo_max_s: float | None = None
     repeticoes_para_sinal: int = 2
+    # parte do teto (de custo e de tempo) guardada para fechar a entrega: as etapas marcadas como
+    # finais no plano, a revisão e as correções. Sem teto, não muda nada; 0 desliga.
+    reserva_final: float = 0.25
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.reserva_final < 1:
+            raise ValueError("reserva_final é uma fração do teto: de 0 até menos de 1")
 
 
 @dataclass
@@ -73,6 +80,18 @@ class Orcamento:
             return f"limite de custo de US$ {lim.custo_max_usd:.2f}"
         if lim.tempo_max_s is not None and self.tempo_decorrido >= lim.tempo_max_s:
             return f"limite de tempo de {lim.tempo_max_s:.0f} s"
+        return None
+
+    def na_reserva(self) -> str | None:
+        """O trabalho comum já gastou a parte dele do teto? O resto é de quem fecha a entrega."""
+        lim = self.limites
+        if not lim.reserva_final:
+            return None
+        livre = 1 - lim.reserva_final
+        if lim.custo_max_usd is not None and self.custo_usd >= lim.custo_max_usd * livre:
+            return f"US$ {self.custo_usd:.2f} gastos de um teto de US$ {lim.custo_max_usd:.2f}; o resto está reservado para fechar a entrega"
+        if lim.tempo_max_s is not None and self.tempo_decorrido >= lim.tempo_max_s * livre:
+            return f"{self.tempo_decorrido:.0f} s usados de um teto de {lim.tempo_max_s:.0f} s; o resto está reservado para fechar a entrega"
         return None
 
     @staticmethod

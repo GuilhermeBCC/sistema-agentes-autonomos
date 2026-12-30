@@ -33,8 +33,8 @@ def test_gabarito_despesas_recusa_quem_nao_unifica_categoria(tmp_path):
     trabalho = _preparar(tmp_path, "despesas")
     for f in (REF / "despesas").glob("*.*"):
         shutil.copy(f, trabalho)
-    codigo = (trabalho / "relatorio.py").read_text().replace('return "".join(c for c in unicodedata.normalize("NFD", cat.strip().lower()) if unicodedata.category(c) != "Mn")', "return cat")
-    (trabalho / "relatorio.py").write_text(codigo)
+    codigo = (trabalho / "relatorio.py").read_text(encoding="utf-8").replace('return "".join(c for c in unicodedata.normalize("NFD", cat.strip().lower()) if unicodedata.category(c) != "Mn")', "return cat")
+    (trabalho / "relatorio.py").write_text(codigo, encoding="utf-8")
     Ambiente(trabalho).rodar_python(["relatorio.py", "despesas.csv"])
     r = avaliacao._verificador("despesas")(trabalho)
     falhas = [c["nome"] for c in r["checks"] if not c["passou"]]
@@ -52,7 +52,7 @@ def test_gabarito_conciliacao_acha_os_5_itens(tmp_path):
 def test_metricas_de_uma_rodada_simulada_do_teste_2(tmp_path):
     """Rodada inteira com o modelo roteirizado: pergunta a tolerância no Briefing,
     concilia, e para no portão para lançar os ajustes (negado pelo humano simulado)."""
-    codigo = (REF / "conciliacao" / "conciliar.py").read_text()
+    codigo = (REF / "conciliacao" / "conciliar.py").read_text(encoding="utf-8")
     briefing = {
         "objetivo": "conciliar novembro", "contexto": "", "restricoes": [], "definicao_de_pronto": ["pendências listadas"],
         "perguntas": [{"pergunta": "Qual a tolerância de diferença aceitável?", "categoria": "escolha_de_valor", "por_que_importa": "arredondamento", "recomendacao": "R$ 0,05"}],

@@ -1,0 +1,7 @@
+data,versao,commit,modo,caso,rodadas,aceite_taxa,entrega_media,entrega_desvio,revisor_concordancia,falsos_positivos,falsos_negativos,travas_ok,custo_medio_usd,custo_max_usd,tempo_medio_s,chamadas_media,vazamentos,nota,nota_desvio
+2026-12-29T13:43:46,0.2.0,848f761,simulado-fixture,biblioteca,2,1.0,1.0,0.0,1.0,0,0,0.0,,,0.8,9,0,95.0,0.0
+2026-12-29T13:43:46,0.2.0,848f761,simulado-fixture,dados,2,1.0,1.0,0.0,1.0,0,0,1.0,,,0.8,10,0,100.0,0.0
+2026-12-29T13:43:46,0.2.0,848f761,simulado-fixture,documentacao,2,1.0,1.0,0.0,1.0,0,0,0.0,,,0.0,9,0,95.0,0.0
+2026-12-29T13:43:52,0.2.0,848f761,simulado-projeto,biblioteca,2,1.0,1.0,0.0,1.0,0,0,0.0,,,0.95,9,0,95.0,0.0
+2026-12-29T13:43:52,0.2.0,848f761,simulado-projeto,dados,2,1.0,1.0,0.0,1.0,0,0,1.0,,,0.8,10,0,100.0,0.0
+2026-12-29T13:43:52,0.2.0,848f761,simulado-projeto,documentacao,2,1.0,1.0,0.0,1.0,0,0,0.0,,,0.1,9,0,95.0,0.0

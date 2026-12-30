@@ -52,6 +52,9 @@ class Quadro:
         self.salvar()
 
     def adicionar_suposicao(self, tema: str, texto: str, origem: str, etapa: str | None = None) -> None:
+        chave = " ".join(texto.lower().split())
+        if any(" ".join(s["texto"].lower().split()) == chave for s in self.dados["suposicoes"]):
+            return  # a mesma escolha, repetida por outra fase, não vira outra linha
         self.dados["suposicoes"].append({"tema": tema, "texto": texto, "origem": origem, "etapa": etapa})
         self.salvar()
 
@@ -64,23 +67,33 @@ class Quadro:
             etapa_id, {"status": "pendente", "tentativas": 0, "evidencia": None}
         )
 
-    def resumo_para_modelo(self) -> str:
-        """Texto curto que acompanha cada fase, para o modelo não perder o fio."""
+    def formatos_de_saida(self) -> str:
+        """O formato de cada arquivo da entrega, para acompanhar todas as fases depois do Briefing."""
+        formatos = (self.dados.get("briefing") or {}).get("formatos_de_saida") or []
+        return "\n".join(f"- {f['arquivo']} ({f['origem']}): {f['formato']}" for f in formatos)
+
+    def resumo_para_modelo(self, etapa_atual: str | None = None) -> str:
+        """Texto curto que acompanha cada fase, para o modelo não perder o fio.
+        Com etapa_atual (a chamada do Executor), as outras etapas e as suposições vão abreviadas:
+        esse texto se repete em toda tentativa, e a etapa em curso já vai inteira à parte."""
+        corta = (lambda t, n: t if len(t) <= n else t[: n - 1].rstrip() + "…") if etapa_atual else (lambda t, n: t)
         partes = []
         b = self.dados.get("briefing") or {}
         if b.get("objetivo"):
             partes.append(f"Objetivo: {b['objetivo']}")
+        if self.formatos_de_saida():
+            partes.append("Formatos de saída (siga ao pé da letra):\n" + self.formatos_de_saida())
         if self.dados["decisoes"]:
             partes.append("Decisões já tomadas:\n" + "\n".join(f"- {d['texto']}" for d in self.dados["decisoes"]))
         if self.dados["suposicoes"]:
             partes.append(
                 "Suposições registradas:\n"
-                + "\n".join(f"- [{s['tema']}] {s['texto']}" for s in self.dados["suposicoes"])
+                + "\n".join(f"- [{s['tema']}] {corta(s['texto'], 300)}" for s in self.dados["suposicoes"])
             )
         if self.dados.get("plano"):
             linhas = []
             for e in self.dados["plano"]["etapas"]:
                 st = self.dados["etapas"].get(e["id"], {}).get("status", "pendente")
-                linhas.append(f"- {e['id']} ({st}): {e['descricao']}")
+                linhas.append(f"- {e['id']} ({st}): " + ("a etapa desta vez, abaixo" if e["id"] == etapa_atual else corta(e["descricao"], 160)))
             partes.append("Plano e status:\n" + "\n".join(linhas))
         return "\n\n".join(partes)

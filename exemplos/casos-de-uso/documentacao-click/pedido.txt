@@ -1,0 +1,1 @@
+Escreva uma página nova na documentação, docs/recipes.rst, chamada "Recipes", com três receitas curtas de uso do Click: ler uma opção de uma variável de ambiente, pedir confirmação antes de uma ação destrutiva e mostrar uma barra de progresso. Cada receita tem um exemplo de código completo. Ligue a página ao índice da documentação. A documentação é em inglês.

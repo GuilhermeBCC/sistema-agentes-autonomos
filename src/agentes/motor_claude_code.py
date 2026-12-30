@@ -35,6 +35,14 @@ Ferramentas disponíveis (nome, descrição, parâmetros em JSON Schema):
 """
 
 
+# o `claude` roda numa pasta vazia, outra a cada chamada, e a anuncia ao modelo como a pasta atual. No
+# piloto de 29/12/2026 ele a tomou pela pasta de trabalho e concluiu que o trabalho anterior sumira
+AVISO_PASTAS = """
+
+## Pastas
+A pasta atual e a pasta temporária ou de rascunho (scratchpad) que o seu ambiente anuncia são do programa que chama você: vazias e trocadas a cada chamada. Nenhuma delas é a pasta de trabalho. A pasta de trabalho é uma só, dura a tarefa inteira, e o que há nela é o que as mensagens do LAÇO mostram. Use sempre caminhos relativos a ela e nunca escreva os caminhos anunciados num plano, num arquivo ou numa suposição."""
+
+
 def _esquema_chamadas(nomes: list[str]) -> dict:
     return {
         "type": "object",
@@ -95,10 +103,10 @@ class ClaudeCodeModelo:
             lista = "\n".join(
                 f"- {f['name']}: {f['description']}\n  parâmetros: {json.dumps(f['input_schema'], ensure_ascii=False)}" for f in ferramentas
             )
-            sistema_total = sistema + PROTOCOLO + lista
+            sistema_total = sistema + AVISO_PASTAS + PROTOCOLO + lista
             esquema_saida = _esquema_chamadas(nomes)
         else:
-            sistema_total = sistema + "\n\nResponda só com o JSON no formato pedido."
+            sistema_total = sistema + AVISO_PASTAS + "\n\nResponda só com o JSON no formato pedido."
             esquema_saida = esquema
         cmd = [
             self.executavel, "-p",
@@ -109,14 +117,22 @@ class ClaudeCodeModelo:
             "--setting-sources", "",
             "--strict-mcp-config",
             "--no-session-persistence",
-            "--system-prompt", sistema_total,
         ]
         if esquema_saida is not None:
             cmd += ["--json-schema", json.dumps(esquema_saida, ensure_ascii=False)]
         # roda numa pasta vazia, para o Claude Code não carregar nada do projeto
         with tempfile.TemporaryDirectory(prefix="agentes-cc-") as vazio:
+            # as instruções vão por arquivo: no Windows a linha de comando inteira tem um limite de
+            # 32.767 caracteres, e as do Executor com a lista de ferramentas passam disso
+            arq_sistema = os.path.join(vazio, "sistema.md")
+            with open(arq_sistema, "w", encoding="utf-8") as f:
+                f.write(sistema_total)
+            cmd += ["--system-prompt-file", arq_sistema]
             env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}  # usa o login do plano
-            proc = subprocess.run(cmd, input=renderizar(mensagens), capture_output=True, text=True, cwd=vazio, env=env, timeout=self.timeout_s)
+            # a pasta temporária do Claude Code é a própria pasta vazia, descartada no fim: assim ele não
+            # anuncia ao modelo a pasta temporária de quem chamou, nem deixa arquivos nela
+            env.update({"TMPDIR": vazio, "TEMP": vazio, "TMP": vazio})
+            proc = subprocess.run(cmd, input=renderizar(mensagens), capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=vazio, env=env, timeout=self.timeout_s)
         try:
             dados = json.loads(proc.stdout)
         except json.JSONDecodeError:

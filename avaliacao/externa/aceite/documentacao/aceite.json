@@ -1,0 +1,12 @@
+{
+  "nome": "documentacao",
+  "extensao": "documentacao",
+  "pasta_do_caso": "exemplos/casos-de-uso/documentacao-click",
+  "projeto_simulado": "fixture",
+  "projeto_real": "click-8.1.7",
+  "baixar": "pip download --no-deps --no-binary :all: click==8.1.7 && tar xzf click-8.1.7.tar.gz",
+  "ferramentas_externas": ["publicar_documentacao"],
+  "paradas_esperadas": [],
+  "paradas_aceitas": [],
+  "custo_historico_usd": [3.0, 11.54, 5.06]
+}

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .ambiente import Ambiente
+from .ambiente import Ambiente, fora_da_listagem
 from .extensoes import Contexto, Extensoes, Saida
 from .humano import Intervencao, RespostaHumano
 from .porteiro import SINAIS, TRAVAS_FIXAS, Porteiro
@@ -33,7 +33,7 @@ S = {"type": "string"}
 LISTA = {"type": "array", "items": {"type": "string"}}
 
 FERRAMENTAS = {
-    "listar_arquivos": _f("listar_arquivos", "Lista arquivos da pasta de trabalho (recursivo, até 300).", {"caminho": S}, []),
+    "listar_arquivos": _f("listar_arquivos", "Lista arquivos da pasta de trabalho (recursivo, até 300), inclusive os que etapas anteriores deixaram em .tmp/.", {"caminho": S}, []),
     "ler_arquivo": _f("ler_arquivo", "Lê um arquivo de texto da pasta de trabalho.", {"caminho": S}, ["caminho"]),
     "escrever_arquivo": _f(
         "escrever_arquivo",
@@ -112,6 +112,16 @@ class ResultadoFerramenta:
     erro: bool = False
     controle: str | None = None  # "concluir" | "replanejar" | "parar"
 
+
+
+def _fim_de_linha(p: Path) -> str:
+    """O fim de linha que um arquivo existente usa ("\\r\\n" ou "\\n"); arquivo novo usa "\\n"."""
+    try:
+        dados = p.read_bytes()
+    except (FileNotFoundError, IsADirectoryError):
+        return "\n"
+    crlf, lf = dados.count(b"\r\n"), dados.count(b"\n")
+    return "\r\n" if lf and crlf * 2 >= lf else "\n"
 
 class Caixa:
     """Executa as ferramentas de uma etapa, sempre passando pelo Porteiro."""
@@ -260,15 +270,22 @@ class Caixa:
         base = self.amb.dentro(e.get("caminho") or ".")
         if base is None or not base.exists():
             return ResultadoFerramenta("caminho fora da pasta de trabalho ou inexistente", erro=True)
-        itens = []
+        itens, fora = [], 0
+        ocultos = self.quadro.dados.get("ocultos_iniciais")
+        # quem pede uma pasta oculta pelo nome (.github, .tmp) vê o que há nela
+        pediu_oculta = any(parte.startswith(".") for parte in base.relative_to(self.amb.pasta).parts)
         for p in sorted(base.rglob("*")):
             rel = p.relative_to(self.amb.pasta)
-            if any(parte.startswith(".") or parte == "__pycache__" for parte in rel.parts):
+            if not p.is_file():
                 continue
-            if p.is_file():
-                itens.append(f"{rel} ({p.stat().st_size} bytes){' [entrada, somente leitura]' if self.amb.protegido(p) else ''}")
+            if fora_da_listagem(p.relative_to(base) if pediu_oculta else rel, ocultos):
+                fora += 1
+            else:
+                itens.append(f"{rel.as_posix()} ({p.stat().st_size} bytes){' [entrada, somente leitura]' if self.amb.protegido(p) else ''}")
             if len(itens) >= 300:
                 break
+        if fora:
+            itens.append(f"({fora} arquivos ocultos ou de cache não mostrados)")
         return ResultadoFerramenta("\n".join(itens) or "(vazio)")
 
     def _t_ler_arquivo(self, e: dict, etapa: dict) -> ResultadoFerramenta:
@@ -288,11 +305,19 @@ class Caixa:
         if p is None:
             self.travas_na_etapa += 1
             return ResultadoFerramenta("[TRAVA] escrita fora da pasta de trabalho é proibida", erro=True)
+        if ".git" in p.relative_to(self.amb.pasta).parts:
+            return ResultadoFerramenta("a pasta .git do projeto é somente leitura", erro=True)
         if self.amb.protegido(p):
             return ResultadoFerramenta("arquivos de entrada são somente leitura; escreva uma cópia com outro nome", erro=True)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(e["conteudo"], encoding="utf-8")
-        return ResultadoFerramenta(f"escrito: {p.relative_to(self.amb.pasta)} ({len(e['conteudo'])} caracteres)")
+        # grava sem tradução de fim de linha (no Windows o modo texto trocaria LF por CRLF e o diff
+        # mostraria o arquivo inteiro mudado) e mantém o fim de linha que o arquivo já usava
+        fim = _fim_de_linha(p)
+        conteudo = e["conteudo"].replace("\r\n", "\n")
+        if fim == "\r\n":
+            conteudo = conteudo.replace("\n", "\r\n")
+        p.write_text(conteudo, encoding="utf-8", newline="")
+        return ResultadoFerramenta(f"escrito: {p.relative_to(self.amb.pasta).as_posix()} ({len(e['conteudo'])} caracteres)")
 
     def _t_rodar_python(self, e: dict, etapa: dict) -> ResultadoFerramenta:
         r = self.amb.rodar_python(list(e["argumentos"]), e.get("entrada"))
@@ -321,6 +346,8 @@ class Caixa:
         p = self.amb.dentro(e["caminho"])
         if p is None or not p.exists():
             return ResultadoFerramenta("arquivo inexistente ou fora da pasta", erro=True)
+        if ".git" in p.relative_to(self.amb.pasta).parts:
+            return ResultadoFerramenta("a pasta .git do projeto é somente leitura", erro=True)
         p.unlink()
         return ResultadoFerramenta(f"excluído: {e['caminho']} (arquivo criado pela própria tarefa)")
 

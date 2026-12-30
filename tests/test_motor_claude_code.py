@@ -12,25 +12,29 @@ from agentes.motor_claude_code import ClaudeCodeModelo, ErroDoClaudeCode, render
 
 FALSO = """#!{py}
 import json, os, sys
-open(os.environ["FALSO_ARGS"], "w").write(json.dumps({{"argv": sys.argv[1:], "stdin": sys.stdin.read(), "api_key": os.environ.get("ANTHROPIC_API_KEY")}}))
+arq = sys.argv[sys.argv.index("--system-prompt-file") + 1] if "--system-prompt-file" in sys.argv else None
+sistema = open(arq, encoding="utf-8").read() if arq else None
+open(os.environ["FALSO_ARGS"], "w", encoding="utf-8").write(json.dumps({{"argv": sys.argv[1:], "stdin": sys.stdin.read(), "api_key": os.environ.get("ANTHROPIC_API_KEY"), "sistema": sistema, "tmp": [os.environ.get(k) for k in ("TMPDIR", "TEMP", "TMP")], "cwd": os.getcwd()}}))
 print(open(os.environ["FALSO_SAIDA"]).read())
 """
 
 
 @pytest.fixture
 def falso(tmp_path, monkeypatch):
+    if os.name == "nt":
+        pytest.skip("o claude falso é um script com shebang, que o Windows não executa")
     exe = tmp_path / "claude"
-    exe.write_text(FALSO.format(py=sys.executable))
+    exe.write_text(FALSO.format(py=sys.executable), encoding="utf-8")
     exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("FALSO_ARGS", str(tmp_path / "args.json"))
     monkeypatch.setenv("FALSO_SAIDA", str(tmp_path / "saida.json"))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "nao-deve-passar")
 
     def _usar(saida: dict):
-        (tmp_path / "saida.json").write_text(json.dumps(saida))
+        (tmp_path / "saida.json").write_text(json.dumps(saida), encoding="utf-8")
         return ClaudeCodeModelo(executavel=str(exe))
 
-    _usar.args = lambda: json.loads((tmp_path / "args.json").read_text())
+    _usar.args = lambda: json.loads((tmp_path / "args.json").read_text(encoding="utf-8"))
     return _usar
 
 
@@ -45,6 +49,8 @@ def test_fase_estruturada(falso):
     assert "--json-schema" in argv and "--no-session-persistence" in argv
     assert a["api_key"] is None  # usa o login do plano, não a chave
     assert "pedido" in a["stdin"]
+    # as instruções vão por arquivo (limite da linha de comando no Windows), não na linha de comando
+    assert "--system-prompt" not in argv and a["sistema"].startswith("S")
 
 
 def test_executor_vira_chamadas_de_ferramenta(falso):
@@ -89,3 +95,13 @@ def test_laco_para_com_estado_salvo_se_o_modelo_falha(montar):
     res = orq.rodar("x")
     assert res.status == "erro_do_modelo" and "limite" in res.motivo
     assert orq.quadro["briefing"] is not None  # retomar começa do planejamento
+
+
+def test_claude_code_roda_com_pasta_temporaria_propria(falso, monkeypatch, tmp_path):
+    """O Claude Code não vê a pasta temporária de quem o chamou (na rodada de 22/12 o Executor tentou
+    gravar no scratchpad de outra sessão); a dele é a pasta vazia em que roda."""
+    monkeypatch.setenv("TMP", str(tmp_path / "scratchpad-de-outra-sessao"))
+    m = falso({"is_error": False, "structured_output": {"a": 1}})
+    m.responder(fase="planejador", sistema="s", mensagens=[{"role": "user", "content": "x"}], esquema={"type": "object"})
+    a = falso.args()
+    assert all(v == a["cwd"] for v in a["tmp"]), a
