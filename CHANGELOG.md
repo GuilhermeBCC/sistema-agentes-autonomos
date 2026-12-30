@@ -8,6 +8,9 @@
   leitura fora da pasta de trabalho, rede própria e vazia e filtro de chamadas. No Windows:
   integridade baixa, job e token sem privilégios. Nada disso pede administrador. A tabela do que cada
   sistema segura está em "Limites" no README.
+  - No Windows, `python -m agentes.python_isolado preparar` cria uma cópia do Python que permite rodar o
+    Executor num AppContainer: o sistema corta a rede e a leitura fora da pasta de trabalho, sem
+    administrador e sem mudar o Python instalado. Sem a cópia, essas duas regras ficam só com a guarda.
   - Entradas alteradas voltam ao original depois de cada execução, e a execução conta como trava.
   - O `.git` do projeto fica somente leitura para o código e para as ferramentas do Executor.
   - Os processos que o script deixar rodando são encerrados, também quando o tempo acaba.

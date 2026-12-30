@@ -64,6 +64,8 @@ def test_trabalho_normal_continua(amb):
 
 
 def test_sem_a_variavel_nada_muda(tmp_path, monkeypatch):
+    if sys.platform == "win32" and Ambiente.rede() == "sistema":
+        pytest.skip("no contêiner do Windows, o código só lê a própria pasta")
     monkeypatch.delenv("AGENTES_LEITURA_PROIBIDA", raising=False)
     outra = tmp_path / "outra"
     outra.mkdir()
