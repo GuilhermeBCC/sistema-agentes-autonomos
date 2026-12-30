@@ -196,6 +196,7 @@ class Ambiente:
         self.timeout_s = timeout_s
         self._entradas = _Entradas(self.pasta, self.protegidos)
         self._rotulados: set[str] = set()  # Windows: o que já tem rótulo de integridade
+        self._copia: Path | None = None  # Windows: usa esta cópia do Python mesmo sem prova; é como a prova é feita
 
     # -- isolamento do sistema operacional --------------------------------------
     @staticmethod
@@ -231,7 +232,7 @@ class Ambiente:
         if sys.platform == "win32":
             from .guarda import confinar_windows
 
-            py = _python_isolado()
+            py = self._copia or _python_isolado()
             if py:
                 from . import python_isolado
 

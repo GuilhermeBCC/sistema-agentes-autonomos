@@ -26,7 +26,6 @@ from pathlib import Path
 LEITURA = "*S-1-15-2-1:(OI)(CI)RX"  # todos os contêineres de aplicativo: ler e executar, nada mais
 _MARCA = "pronto.json"
 _PROVADO = "provado.json"  # só existe depois que a prova passou; sem ele a cópia não é usada
-_em_prova = False
 _FORA_DA_COPIA = {"doc", "tools", "include", "libs", "scripts", "tcl"}  # no nível mais alto
 _FORA_DA_LIB = {"test", "site-packages", "idlelib", "turtledemo", "ensurepip"}
 
@@ -58,8 +57,6 @@ def pronto() -> Path | None:
         marca = json.loads((p / _MARCA).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if _em_prova:
-        return p
     if not (p / _PROVADO).is_file():
         return None
     if marca != _retrato():
@@ -126,13 +123,15 @@ def guarda_legivel(python: Path, origem: Path) -> Path:
 # cada prova roda no contêiner; {porta} é de um servidor que esta função abre fora dele
 _PROVAS = {
     "roda": "print('ok')",
-    "sem rede": "import socket\ntry: socket.create_connection(('127.0.0.1', {porta}), timeout=3)\nexcept OSError: print('ok')",
-    "não lê a pasta do usuário": "import os\ntry: os.listdir({casa!r})\nexcept OSError: print('ok')",
+    # TokenIsAppContainer: sem isto, uma prova feita fora do contêiner poderia passar por boa
+    "está no contêiner": "import sys\nif sys.platform != 'win32': print('ok'); sys.exit()\nimport ctypes\nk, a = ctypes.WinDLL('kernel32'), ctypes.WinDLL('advapi32')\nk.GetCurrentProcess.restype = ctypes.c_void_p\nt, v, n = ctypes.c_void_p(), ctypes.c_uint32(), ctypes.c_uint32()\nassert a.OpenProcessToken(ctypes.c_void_p(k.GetCurrentProcess()), 8, ctypes.byref(t)) and a.GetTokenInformation(t, 29, ctypes.byref(v), 4, ctypes.byref(n))\nprint('ok' if v.value else 'fora do contêiner')",
+    "sem rede": "import socket\ntry: socket.create_connection(('127.0.0.1', {porta}), timeout=3)\nexcept OSError: print('ok')\nelse: print('conectou')",
+    "não lê a pasta do usuário": "import os\ntry: os.listdir({casa!r})\nexcept OSError: print('ok')\nelse: print('leu')",
     "grava na pasta de trabalho": "import os, tempfile; open('a.txt', 'w').write('a'); tempfile.mkdtemp(); open(os.devnull, 'w').write('x'); print('ok')",
     "abre outro Python": "import subprocess, sys; print(subprocess.run([sys.executable, '-c', 'print(\"ok\")'], capture_output=True, text=True).stdout)",
     "rede entre as próprias partes": "import asyncio; asyncio.run(asyncio.sleep(0)); print('ok')",
 }
-_ESSENCIAIS = ("roda", "sem rede", "não lê a pasta do usuário")
+_ESSENCIAIS = ("roda", "está no contêiner", "sem rede", "não lê a pasta do usuário")
 
 
 def conferir() -> list[tuple[str, bool, str]]:
@@ -145,23 +144,19 @@ def conferir() -> list[tuple[str, bool, str]]:
     saida = []
     with tempfile.TemporaryDirectory(prefix="agentes-prova-") as t, socket.create_server(("127.0.0.1", 0)) as s:
         amb = Ambiente(Path(t) / "t", timeout_s=60)
+        amb._copia = pasta() if sys.platform == "win32" else None
         for nome, codigo in _PROVAS.items():
             codigo = codigo.replace("{porta}", str(s.getsockname()[1])).replace("{casa!r}", repr(os.path.expanduser("~")))
             r = amb.executar([sys.executable, "-I", "-c", codigo])
-            saida.append((nome, r.codigo == 0 and r.saida.strip().startswith("ok"), r.saida.strip()))
+            saida.append((nome, r.codigo == 0 and r.saida.strip().startswith("ok"), f"código {r.codigo}: {r.saida.strip()}"))
     return saida
 
 
 def provar() -> tuple[bool, list[tuple[str, bool, str]]]:
     """Roda as provas na cópia. Passou: ela passa a valer. Falhou: é desfeita, porque com ela no lugar e o
     contêiner quebrado nenhum script rodaria."""
-    global _em_prova
     (pasta() / _PROVADO).unlink(missing_ok=True)
-    _em_prova = True
-    try:
-        provas = conferir()
-    finally:
-        _em_prova = False
+    provas = conferir()
     if all(passou for nome, passou, _ in provas if nome in _ESSENCIAIS):
         (pasta() / _PROVADO).write_text(json.dumps([[n, ok] for n, ok, _ in provas], ensure_ascii=False), encoding="utf-8")
         return True, provas
