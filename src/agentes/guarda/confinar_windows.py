@@ -353,6 +353,8 @@ def _principal():
 
 
 if __name__ == "__main__":
+    if sys.stderr is not None:
+        sys.stderr.reconfigure(encoding="utf-8")  # com -I, o Python ignora o PYTHONIOENCODING
     try:
         _codigo = _principal()
     except BaseException as e:

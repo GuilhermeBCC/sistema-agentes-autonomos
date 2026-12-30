@@ -241,6 +241,8 @@ class Ambiente:
                 comando = [troca.get(c, c) for c in comando]
                 env["PYTHONPATH"] = os.pathsep.join(str(guarda) if c == str(GUARDA_DIR) else c for c in env["PYTHONPATH"].split(os.pathsep))
                 env["AGENTES_CONTEINER"] = "1"
+                # o Windows não cria o contêiner sem ela (erro 203) e a troca pela pasta do contêiner
+                env["LOCALAPPDATA"] = os.environ.get("LOCALAPPDATA", str(self.pasta))
             confinar_windows.rotular(str(self.pasta), self.protegidos, conf["so_leitura"], self._rotulados, conf.get("conteiner"), conf["ocultos"])
         return [sys.executable, "-I", "-S", "-B", str(CONFINADORES[sys.platform]), json.dumps(conf), "--", *comando]
 

@@ -75,3 +75,19 @@ def test_mostrar_nao_muda_nada(origem, tmp_path, capsys):
     assert pi.main(["mostrar"]) == 0
     assert "não existe" in capsys.readouterr().out and not (tmp_path / "copias").exists()
     assert pi.main(["outra"]) == 2
+
+
+@pytest.mark.parametrize("falha,codigo", [(None, 0), ("abre outro Python", 0), ("sem rede", 1), ("roda", 1)])
+def test_preparar_so_deixa_a_copia_se_a_prova_passar(origem, monkeypatch, capsys, falha, codigo):
+    monkeypatch.setattr(pi.preparar, "__defaults__", (lambda x: None,))
+    monkeypatch.setattr(pi, "conferir", lambda: [(n, n != falha, "") for n in pi._PROVAS])
+    assert pi.main(["preparar"]) == codigo and pi.pasta().exists() == (codigo == 0)
+    saida = capsys.readouterr().out
+    assert ("cortada pelo sistema: sim" in saida) == (codigo == 0) and (falha is None or f"FALHOU: {falha}" in saida)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="no Windows, as provas rodam de verdade pelo comando conferir")
+def test_as_provas_valem_tambem_no_isolamento_do_linux():
+    provas = {nome: passou for nome, passou, _ in pi.conferir()}
+    assert provas.pop("não lê a pasta do usuário") is False  # no Linux a leitura é livre
+    assert all(provas.values()), provas

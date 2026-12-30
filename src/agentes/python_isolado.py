@@ -6,7 +6,8 @@ permissões dessa instalação, este módulo faz uma cópia dela, com os pacotes
 pasta própria, e libera só a leitura da cópia. Desfazer é apagar a cópia.
 
     python -m agentes.python_isolado mostrar     # o que existe e o que seria criado; não muda nada
-    python -m agentes.python_isolado preparar    # cria ou atualiza a cópia
+    python -m agentes.python_isolado preparar    # cria a cópia, prova que a rede fica cortada; se não, desfaz
+    python -m agentes.python_isolado conferir    # repete a prova
     python -m agentes.python_isolado remover     # apaga a cópia
 
 Sem a cópia, o Executor continua isolado para escrita, e a rede fica só com a guarda.
@@ -113,9 +114,38 @@ def guarda_legivel(python: Path, origem: Path) -> Path:
     return destino
 
 
+# cada prova roda no contêiner; {porta} é de um servidor que esta função abre fora dele
+_PROVAS = {
+    "roda": "print('ok')",
+    "sem rede": "import socket\ntry: socket.create_connection(('127.0.0.1', {porta}), timeout=3)\nexcept OSError: print('ok')",
+    "não lê a pasta do usuário": "import os\ntry: os.listdir({casa!r})\nexcept OSError: print('ok')",
+    "grava na pasta de trabalho": "import os, tempfile; open('a.txt', 'w').write('a'); tempfile.mkdtemp(); open(os.devnull, 'w').write('x'); print('ok')",
+    "abre outro Python": "import subprocess, sys; print(subprocess.run([sys.executable, '-c', 'print(\"ok\")'], capture_output=True, text=True).stdout)",
+    "rede entre as próprias partes": "import asyncio; asyncio.run(asyncio.sleep(0)); print('ok')",
+}
+_ESSENCIAIS = ("roda", "sem rede", "não lê a pasta do usuário")
+
+
+def conferir() -> list[tuple[str, bool, str]]:
+    """Prova no próprio computador o que o contêiner faz, sem a guarda no caminho."""
+    import socket
+    import tempfile
+
+    from .ambiente import Ambiente
+
+    saida = []
+    with tempfile.TemporaryDirectory(prefix="agentes-prova-") as t, socket.create_server(("127.0.0.1", 0)) as s:
+        amb = Ambiente(Path(t) / "t", timeout_s=60)
+        for nome, codigo in _PROVAS.items():
+            codigo = codigo.replace("{porta}", str(s.getsockname()[1])).replace("{casa!r}", repr(os.path.expanduser("~")))
+            r = amb.executar([sys.executable, "-I", "-c", codigo])
+            saida.append((nome, r.codigo == 0 and r.saida.strip().startswith("ok"), r.saida.strip()))
+    return saida
+
+
 def main(argv: list[str] | None = None) -> int:
     acao = (sys.argv[1:] if argv is None else argv)[:1]
-    if sys.platform != "win32" or acao not in (["mostrar"], ["preparar"], ["remover"]):
+    if sys.platform != "win32" or acao not in (["mostrar"], ["preparar"], ["conferir"], ["remover"]):
         print(__doc__ if sys.platform == "win32" else "Só o Windows precisa disto.", file=sys.stderr)
         return 2
     base, pacotes = _origem()
@@ -123,12 +153,21 @@ def main(argv: list[str] | None = None) -> int:
         preparar()
     elif acao == ["remover"]:
         remover()
+    cortada = False
+    if pronto():
+        provas = conferir()
+        for nome, passou, detalhe in provas:
+            print(f"{'passou' if passou else 'FALHOU'}: {nome}" + ("" if passou else f"\n{detalhe}"))
+        cortada = all(passou for nome, passou, _ in provas if nome in _ESSENCIAIS)
+        if acao == ["preparar"] and not cortada:
+            remover()  # com a cópia no lugar e o contêiner quebrado, nenhum script rodaria
+            print("A cópia foi desfeita: o contêiner não funcionou neste computador.")
     p = pasta()
     tamanho = sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) / 1e6 if p.exists() else 0
     print(f"Python de origem (só lido): {base}\nPacotes de origem (só lidos): {pacotes}")
     print(f"Cópia: {p} ({f'{tamanho:.0f} MB' if p.exists() else 'não existe'})\nPermissão na cópia: icacls /grant {LEITURA}")
-    print("Rede do Executor cortada pelo sistema: " + ("sim" if p.exists() else "não, só pela guarda"))
-    return 0
+    print("Rede do Executor cortada pelo sistema: " + ("sim" if cortada else "não, só pela guarda"))
+    return 0 if cortada or acao in (["mostrar"], ["remover"]) else 1
 
 
 if __name__ == "__main__":
