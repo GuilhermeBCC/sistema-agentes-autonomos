@@ -19,6 +19,7 @@ def origem(tmp_path, monkeypatch):
     monkeypatch.setattr(pi, "_origem", lambda: (base, venv))
     monkeypatch.setattr(pi.sys, "platform", "win32")
     monkeypatch.setenv("AGENTES_PYTHON_ISOLADO", str(tmp_path / "copias"))
+    monkeypatch.setattr(pi, "conferir", lambda: [(n, True, "") for n in pi._PROVAS])
     return base, venv
 
 
@@ -37,18 +38,23 @@ def test_copia_o_necessario_e_nao_toca_na_origem(origem):
     assert not {"Lib/test/test_os.py", "Lib/site-packages/global.py", "Doc/x.html", "tcl/t.tcl"} & set(tem)
     assert liberadas == [(p.with_name(p.name + ".parcial"), [])]  # só a cópia, e antes de ter arquivos
     assert (_arquivos(base), _arquivos(venv)) == antes
-    assert pi.pronto() == p
+    assert pi.pronto() is None  # existir não basta: só vale depois da prova
+    assert pi.provar()[0] and pi.pronto() == p
 
 
 def test_pacote_novo_atualiza_e_remover_desfaz(origem, monkeypatch):
     _, venv = origem
     p = pi.preparar(liberar=lambda x: None)
+    pi.provar()
     (venv / "novo-1.0.dist-info").mkdir()
     (venv / "novo.py").write_text("novo", encoding="utf-8")
     monkeypatch.setattr(pi.preparar, "__defaults__", (lambda x: None,))
     assert pi.pronto() == p and (p / "Lib" / "site-packages" / "novo.py").exists()
+    (venv / "outro-1.0.dist-info").mkdir()
+    monkeypatch.setattr(pi, "conferir", lambda: [("roda", False, "")])  # a cópia refeita também é provada
+    assert pi.pronto() is None and not p.exists()
     pi.remover()
-    assert not p.exists() and pi.pronto() is None
+    assert pi.pronto() is None
 
 
 def test_copia_pela_metade_nao_conta(origem):

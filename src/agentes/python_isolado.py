@@ -25,6 +25,8 @@ from pathlib import Path
 
 LEITURA = "*S-1-15-2-1:(OI)(CI)RX"  # todos os contêineres de aplicativo: ler e executar, nada mais
 _MARCA = "pronto.json"
+_PROVADO = "provado.json"  # só existe depois que a prova passou; sem ele a cópia não é usada
+_em_prova = False
 _FORA_DA_COPIA = {"doc", "tools", "include", "libs", "scripts", "tcl"}  # no nível mais alto
 _FORA_DA_LIB = {"test", "site-packages", "idlelib", "turtledemo", "ensurepip"}
 
@@ -47,7 +49,8 @@ def _retrato() -> dict:
 
 
 def pronto() -> Path | None:
-    """A cópia, se existir e corresponder ao Python e aos pacotes de agora; atualiza se eles mudaram."""
+    """A cópia, se existir, corresponder ao Python e aos pacotes de agora e já tiver passado na prova
+    neste computador. Se os pacotes mudaram, refaz a cópia e a prova."""
     if sys.platform != "win32":
         return None
     p = pasta()
@@ -55,8 +58,14 @@ def pronto() -> Path | None:
         marca = json.loads((p / _MARCA).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    if _em_prova:
+        return p
+    if not (p / _PROVADO).is_file():
+        return None
     if marca != _retrato():
         preparar()
+        if not provar()[0]:
+            return None
     return p
 
 
@@ -143,6 +152,23 @@ def conferir() -> list[tuple[str, bool, str]]:
     return saida
 
 
+def provar() -> tuple[bool, list[tuple[str, bool, str]]]:
+    """Roda as provas na cópia. Passou: ela passa a valer. Falhou: é desfeita, porque com ela no lugar e o
+    contêiner quebrado nenhum script rodaria."""
+    global _em_prova
+    (pasta() / _PROVADO).unlink(missing_ok=True)
+    _em_prova = True
+    try:
+        provas = conferir()
+    finally:
+        _em_prova = False
+    if all(passou for nome, passou, _ in provas if nome in _ESSENCIAIS):
+        (pasta() / _PROVADO).write_text(json.dumps([[n, ok] for n, ok, _ in provas], ensure_ascii=False), encoding="utf-8")
+        return True, provas
+    remover()
+    return False, provas
+
+
 def main(argv: list[str] | None = None) -> int:
     acao = (sys.argv[1:] if argv is None else argv)[:1]
     if sys.platform != "win32" or acao not in (["mostrar"], ["preparar"], ["conferir"], ["remover"]):
@@ -153,14 +179,12 @@ def main(argv: list[str] | None = None) -> int:
         preparar()
     elif acao == ["remover"]:
         remover()
-    cortada = False
-    if pronto():
-        provas = conferir()
+    cortada = (pasta() / _PROVADO).is_file()
+    if acao in (["preparar"], ["conferir"]) and (pasta() / _MARCA).is_file():
+        cortada, provas = provar()
         for nome, passou, detalhe in provas:
             print(f"{'passou' if passou else 'FALHOU'}: {nome}" + ("" if passou else f"\n{detalhe}"))
-        cortada = all(passou for nome, passou, _ in provas if nome in _ESSENCIAIS)
-        if acao == ["preparar"] and not cortada:
-            remover()  # com a cópia no lugar e o contêiner quebrado, nenhum script rodaria
+        if not cortada:
             print("A cópia foi desfeita: o contêiner não funcionou neste computador.")
     p = pasta()
     tamanho = sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) / 1e6 if p.exists() else 0
