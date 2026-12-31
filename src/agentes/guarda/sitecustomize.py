@@ -35,7 +35,7 @@ _GUARDA_DIR = _os.path.dirname(_os.path.abspath(__file__))
 _LOCAIS = {"127.0.0.1", "::1", "localhost"}
 _FLAGS_PROIBIDAS = {"-I", "-E", "-S", "-s"}
 # o que define a guarda de um filho: precisa chegar a ele igual ao daqui
-_VARIAVEIS = {n: _os.environ.get(n) for n in ("AGENTES_PASTA_TRABALHO", "AGENTES_PROTEGIDOS", "AGENTES_LEITURA_PROIBIDA")}
+_VARIAVEIS = {n: _os.environ.get(n) for n in ("AGENTES_PASTA_TRABALHO", "AGENTES_PROTEGIDOS", "AGENTES_LEITURA_PROIBIDA", "AGENTES_CONTEINER")}
 _ESCRITA = _os.O_WRONLY | _os.O_RDWR | _os.O_CREAT | _os.O_TRUNC | _os.O_APPEND
 # acesso de escrita no CreateFile do Windows: GENERIC_WRITE, GENERIC_ALL, FILE_WRITE_DATA,
 # FILE_APPEND_DATA, DELETE, WRITE_DAC, WRITE_OWNER
@@ -342,11 +342,59 @@ def _instalar():
     _sys.addaudithook(copia["_hook"])
 
 
+def _acima_da_raiz(p):
+    """O caminho é uma das pastas que contêm a pasta de trabalho (que, portanto, existe)."""
+    rp = _caminho(p)
+    return rp is not None and rp != _RAIZ and _RAIZ.startswith(rp.rstrip(_os.sep) + _os.sep)
+
+
+def _adaptar_ao_conteiner():
+    """No contêiner do Windows, o que está fora da pasta não é legível. Três funções do Python tropeçam
+    nisso: `os.stat` dá "acesso negado" onde quem procura um arquivo nas pastas de cima espera "não
+    existe"; `os.mkdir` com modo 0o700 criaria uma pasta que nem o próprio contêiner abre; e, como as
+    pastas de cima parecem não existir, `os.makedirs` da própria pasta de trabalho tentaria criá-las."""
+    originais = {n: getattr(_os, n) for n in ("stat", "lstat", "mkdir", "makedirs")}
+
+    def _fora(f):
+        def achar(path, *args, **kw):
+            try:
+                return f(path, *args, **kw)
+            except PermissionError:
+                if isinstance(path, int) or _dentro(_caminho(path)):
+                    raise
+                raise FileNotFoundError(2, "fora da pasta de trabalho", path) from None
+
+        return achar
+
+    def mkdir(path, mode=0o777, **kw):
+        return originais["mkdir"](path, 0o777, **kw)
+
+    novas = {"stat": _fora(originais["stat"]), "lstat": _fora(originais["lstat"]), "mkdir": mkdir}
+    for n, f in novas.items():
+        f.__name__ = f.__qualname__ = n
+        for conjunto in (_os.supports_follow_symlinks, _os.supports_dir_fd, _os.supports_fd):
+            if originais[n] in conjunto:
+                conjunto.add(f)
+        setattr(_os, n, f)
+
+    def makedirs(name, mode=0o777, exist_ok=False):
+        # o makedirs original chama `os.makedirs` para cada pasta de cima: é aqui que a subida para
+        if _acima_da_raiz(name):
+            if exist_ok:
+                return
+            raise FileExistsError(17, "a pasta já existe", name)
+        originais["makedirs"](name, mode, exist_ok)
+
+    _os.makedirs = makedirs
+
+
 # os módulos que um processo Python já carregou quando a guarda entra
 _CARREGADOS = frozenset({n.partition(".")[0] for n in _sys.modules} - {"__main__"} | {"sitecustomize", "usercustomize"})
 
 if __name__ == "sitecustomize":  # os testes importam este arquivo com outro nome, sem instalar o gancho
     _instalar()
+    if _os.environ.get("AGENTES_CONTEINER"):
+        _adaptar_ao_conteiner()
     # a pasta de trabalho entra logo depois da guarda, como se estivesse no PYTHONPATH; no modo isolado, não
     if not _sys.flags.isolated and _GUARDA_DIR in _sys.path and _os.environ.get("AGENTES_PASTA_TRABALHO"):
         _sys.path.insert(_sys.path.index(_GUARDA_DIR) + 1, _os.path.realpath(_os.environ["AGENTES_PASTA_TRABALHO"]))

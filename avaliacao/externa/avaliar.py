@@ -124,22 +124,28 @@ def _eventos(estado: Path) -> list[dict]:
 
 def rodar_testes_escondidos(caso: str, rodada: Path, referencia: Path) -> dict:
     """Copia a entrega e roda o test_aceite.py do caso nela, dentro da mesma guarda do Executor
-    (sem rede, escrita só na pasta temporária), porque os testes importam o código que o modelo escreveu."""
+    (sem rede, tudo dentro da pasta temporária), porque os testes importam o código que o modelo escreveu."""
     trabalho = rodada / "trabalho"
     if not trabalho.is_dir():
         return {"erro": "a rodada não tem trabalho/: não dá para rodar os testes escondidos", "total": 0, "fracao": 0.0, "falhas": []}
-    teste = ACEITE / caso / "test_aceite.py"
     with tempfile.TemporaryDirectory(prefix=f"aceite-{caso}-") as tmp:
         tmp = Path(tmp)
         entrega = tmp / "entrega"
         shutil.copytree(trabalho, entrega, ignore=shutil.ignore_patterns("__pycache__", ".tmp"), symlinks=True)
         (tmp / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
         xml = tmp / "resultado.xml"
-        amb = Ambiente(tmp, timeout_s=900)
+        # o que os testes consultam vai junto, como entrada: isolado, o código pode não ler fora da pasta
+        apoio, ignorar = tmp / "apoio", shutil.ignore_patterns("__pycache__", ".tmp")
+        teste = apoio / "aceite" / "test_aceite.py"
+        teste.parent.mkdir(parents=True)
+        shutil.copyfile(ACEITE / caso / "test_aceite.py", teste)
+        shutil.copytree(referencia, apoio / "referencia", ignore=ignorar, symlinks=True)
+        shutil.copytree(rodada, apoio / "rodada", ignore=ignorar, symlinks=True)
+        amb = Ambiente(tmp, protegidos=[p for p in apoio.rglob("*") if p.is_file()], timeout_s=900)
         env = {
             "ACEITE_ENTREGA": str(entrega),
-            "ACEITE_REFERENCIA": str(referencia),
-            "ACEITE_RODADA": str(rodada.resolve()),
+            "ACEITE_REFERENCIA": str(apoio / "referencia"),
+            "ACEITE_RODADA": str(apoio / "rodada"),
         }
         cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-c", str(tmp / "pytest.ini"),
                "--rootdir", str(tmp), "--confcutdir", str(teste.parent), f"--basetemp={tmp / '.tmp' / 'pytest'}",

@@ -167,6 +167,15 @@ class _Entradas:
         shutil.copystat(copia, p)
 
 
+def _python_isolado() -> "Path | None":
+    """No Windows, a cópia do Python que permite cortar a rede por fora (agentes/python_isolado.py)."""
+    if sys.platform != "win32":
+        return None
+    from . import python_isolado
+
+    return python_isolado.pronto()
+
+
 @dataclass
 class ResultadoExecucao:
     comando: list[str]
@@ -187,6 +196,7 @@ class Ambiente:
         self.timeout_s = timeout_s
         self._entradas = _Entradas(self.pasta, self.protegidos)
         self._rotulados: set[str] = set()  # Windows: o que já tem rótulo de integridade
+        self._copia: Path | None = None  # Windows: usa esta cópia do Python mesmo sem prova; é como a prova é feita
 
     # -- isolamento do sistema operacional --------------------------------------
     @staticmethod
@@ -195,6 +205,12 @@ class Ambiente:
         if os.environ.get(VAR_SEM_ISOLAMENTO) == "1":
             return "guarda"
         return "sistema" if sys.platform in CONFINADORES else "nenhum"
+
+    @classmethod
+    def rede(cls) -> str:
+        """Quem corta a rede do Executor: "sistema" ou "guarda". No Windows depende da cópia do Python,
+        e quem corta a rede também fecha a leitura do que está fora da pasta de trabalho."""
+        return "sistema" if cls.isolamento() == "sistema" and (sys.platform != "win32" or _python_isolado()) else "guarda"
 
     def conferir_isolamento(self) -> str:
         """Roda um Python vazio e levanta SemIsolamento se ele não puder ser isolado. Chamado antes de
@@ -209,13 +225,26 @@ class Ambiente:
         git = self.pasta / ".git"
         return [str(git)] if os.path.lexists(git) and not _e_atalho(git) else []
 
-    def _confinar(self, comando: list[str]) -> list[str]:
+    def _confinar(self, comando: list[str], env: dict[str, str]) -> list[str]:
+        """O comando já dentro do confinador do sistema. No Windows, ajusta o `env` para o contêiner."""
         ocultos = json.loads(os.environ.get("AGENTES_LEITURA_PROIBIDA") or "[]")
         conf = {"raiz": str(self.pasta), "so_leitura": self._so_leitura(), "ocultos": [str(Path(o).resolve()) for o in ocultos]}
         if sys.platform == "win32":
             from .guarda import confinar_windows
 
-            confinar_windows.rotular(str(self.pasta), self.protegidos, conf["so_leitura"], self._rotulados)
+            py = self._copia or _python_isolado()
+            if py:
+                from . import python_isolado
+
+                conf["conteiner"] = confinar_windows.nome_do_conteiner(str(self.pasta))
+                guarda = python_isolado.guarda_legivel(py, INICIADOR.parent)
+                troca = {sys.executable: str(py / "python.exe"), str(INICIADOR): str(guarda / INICIADOR.name)}
+                comando = [troca.get(c, c) for c in comando]
+                env["PYTHONPATH"] = os.pathsep.join(str(guarda) if c == str(GUARDA_DIR) else c for c in env["PYTHONPATH"].split(os.pathsep))
+                env["AGENTES_CONTEINER"] = "1"
+                # o Windows não cria o contêiner sem ela (erro 203) e a troca pela pasta do contêiner
+                env["LOCALAPPDATA"] = os.environ.get("LOCALAPPDATA", str(self.pasta))
+            confinar_windows.rotular(str(self.pasta), self.protegidos, conf["so_leitura"], self._rotulados, conf.get("conteiner"), conf["ocultos"])
         return [sys.executable, "-I", "-S", "-B", str(CONFINADORES[sys.platform]), json.dumps(conf), "--", *comando]
 
     def env(self) -> dict[str, str]:
@@ -308,8 +337,8 @@ class Ambiente:
         self._entradas.guardar()
         git = {p: os.lstat(p).st_ino for p in self._so_leitura()}
         try:
-            final = self._confinar(comando) if nivel == "sistema" else comando
-        except OSError as e:
+            final = self._confinar(comando, env) if nivel == "sistema" else comando
+        except (OSError, subprocess.SubprocessError) as e:
             return ResultadoExecucao(mostrado, SEM_ISOLAMENTO, f"[TRAVA] nada rodou: a pasta de trabalho não pôde ser isolada ({e})", 0.0, True)
         try:
             proc = subprocess.run(
@@ -331,6 +360,10 @@ class Ambiente:
         except subprocess.TimeoutExpired as e:
             saida = f"tempo esgotado após {self.timeout_s}s\n{e.stdout or ''}"
             codigo = 124
+            if sys.platform == "win32" and "AGENTES_CONTEINER" in env:
+                from .guarda import confinar_windows
+
+                confinar_windows.apagar_conteiner(confinar_windows.nome_do_conteiner(str(self.pasta)))
         avisos = []
         mudou = self._entradas.conferir()
         if mudou:

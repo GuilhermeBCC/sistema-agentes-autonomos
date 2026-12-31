@@ -161,14 +161,20 @@ humano revisar o caso.
   | Escrever, apagar ou mudar fora da pasta | sistema | sistema |
   | Sobrar processo depois do fim | sistema | sistema |
   | Alcançar outros processos | sistema | sistema (escrita) |
-  | Rede | sistema | **só a guarda** |
-  | Ler pastas de `AGENTES_LEITURA_PROIBIDA` | sistema | **só a guarda** |
+  | Rede | sistema | sistema, com a cópia do Python; sem ela, **só a guarda** |
+  | Ler pastas de `AGENTES_LEITURA_PROIBIDA` | sistema | sistema, com a cópia do Python; sem ela, **só a guarda** |
 
-  A guarda é uma barreira mais fraca que a do sistema. No Windows, cortar a rede por fora pede uma
-  regra de firewall (administrador) ou mudar permissões da instalação do Python.
-- Nos dois sistemas, o código lê os arquivos que o usuário lê.
-- No Windows, a pasta de trabalho fica com o rótulo de integridade baixa depois da rodada, e a pasta
-  `AppData\LocalLow` do usuário, que o Windows reserva para programas assim, aceita escrita.
+  A guarda é uma barreira mais fraca que a do sistema. No Windows, rode uma vez por ambiente
+  `python -m agentes.python_isolado preparar`: ele copia o Python e os pacotes em uso para
+  `%LOCALAPPDATA%\sistema-agentes`, sem administrador e sem mexer na instalação original, e o Executor
+  passa a rodar num contêiner do Windows (AppContainer) sem rede. `mostrar` diz o que seria feito, e
+  `remover` desfaz. O registro da rodada diz quem cortou a rede (`rede` no evento `inicio`).
+- No Linux, e no Windows sem a cópia, o código lê os arquivos que o usuário lê. No contêiner do
+  Windows ele só lê a pasta de trabalho, o Python e os programas do sistema: ponha na pasta de trabalho
+  tudo o que a tarefa precisa ler.
+- No Windows, a pasta de trabalho fica com o rótulo de integridade baixa (e uma permissão para o
+  contêiner dela) depois da rodada. Sem a cópia do Python, a pasta `AppData\LocalLow` do usuário, que o
+  Windows reserva para programas de integridade baixa, aceita escrita.
 - O Linux precisa do kernel 5.12 ou mais novo e de namespaces de usuário liberados (o Ubuntu 24.04 de
   mesa e o Docker padrão os restringem). Não há isolamento para macOS. Nesses casos nada roda, a não
   ser que quem roda o sistema defina `AGENTES_SEM_ISOLAMENTO=1` e aceite ficar só com a guarda.

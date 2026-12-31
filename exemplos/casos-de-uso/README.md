@@ -1,10 +1,11 @@
 # Casos de uso: o sistema dentro de outros projetos
 
-Três projetos públicos, de tipos diferentes, incorporando a v0.2.0 do jeito que qualquer projeto
+Três projetos públicos, de tipos diferentes, incorporando a v0.3.0 do jeito que qualquer projeto
 faria: a dependência fixada na tag e uma extensão própria, sem editar o núcleo.
 
 ```bash
-pip install "sistema-agentes @ git+https://github.com/GuilhermeBCC/sistema-agentes-autonomos@v0.2.0"
+pip install "sistema-agentes @ git+https://github.com/GuilhermeBCC/sistema-agentes-autonomos@v0.3.0"
+python -m agentes.python_isolado preparar   # só no Windows, uma vez por ambiente
 ```
 
 | Caso | Projeto (licença) | Pedido | Resultado no projeto real |

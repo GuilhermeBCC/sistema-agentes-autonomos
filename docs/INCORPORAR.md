@@ -7,18 +7,30 @@ arquivo seu. Você não edita o núcleo, então atualizar o núcleo é trocar a 
 ## 1. Instale como dependência, com versão fixa
 
 ```bash
-pip install "sistema-agentes @ git+https://github.com/GuilhermeBCC/sistema-agentes-autonomos@v0.2.0"
+pip install "sistema-agentes @ git+https://github.com/GuilhermeBCC/sistema-agentes-autonomos@v0.3.0"
 ```
 
 Ou no `pyproject.toml` do seu projeto:
 
 ```toml
-dependencies = ["sistema-agentes @ git+https://github.com/GuilhermeBCC/sistema-agentes-autonomos@v0.2.0"]
+dependencies = ["sistema-agentes @ git+https://github.com/GuilhermeBCC/sistema-agentes-autonomos@v0.3.0"]
 ```
 
-Fixe uma versão marcada (`@v0.2.0`), nunca a `main`. Para atualizar, troque o número e rode
+Fixe uma versão marcada (`@v0.3.0`), nunca a `main`. Para atualizar, troque o número e rode
 os seus testes. O que muda entre versões está em `CHANGELOG.md`, e as regras de compatibilidade
 estão em `VERSIONAMENTO.md`.
+
+**No Windows, prepare a cópia do Python.** Rode uma vez em cada computador e em cada ambiente virtual, com o
+Python desse ambiente:
+
+```bash
+python -m agentes.python_isolado preparar
+```
+
+Com ela, o próprio Windows corta a rede do código que o modelo escreve e a leitura fora da pasta de
+trabalho. Sem ela o sistema roda, mas essas duas regras ficam só com a guarda, que é mais fraca. O comando
+não pede administrador nem mexe no Python instalado: a cópia (cerca de 80 MB, mais os seus pacotes) fica em
+`%LOCALAPPDATA%\sistema-agentes`, e `remover` a apaga. No Linux não é preciso.
 
 Não copie a pasta `src/agentes` para dentro do seu projeto: cópia editada é o que gera conflito
 na hora de atualizar.

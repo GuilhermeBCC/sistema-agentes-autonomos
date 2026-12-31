@@ -1,6 +1,9 @@
 # Mudanças
 
-## Ainda não lançado
+## 0.3.0
+
+**Quem usa a 0.2.0 deve atualizar:** esta versão isola melhor o código que o modelo escreve. No Windows,
+depois de instalar, rode `python -m agentes.python_isolado preparar` (veja `docs/INCORPORAR.md`).
 
 - **Isolamento do Executor pelo sistema operacional.** Os limites do código que o modelo escreve
   deixam de depender só da guarda, que roda dentro do processo do script, e passam a ser impostos de
@@ -8,6 +11,9 @@
   leitura fora da pasta de trabalho, rede própria e vazia e filtro de chamadas. No Windows:
   integridade baixa, job e token sem privilégios. Nada disso pede administrador. A tabela do que cada
   sistema segura está em "Limites" no README.
+  - No Windows, `python -m agentes.python_isolado preparar` cria uma cópia do Python que permite rodar o
+    Executor num AppContainer: o sistema corta a rede e a leitura fora da pasta de trabalho, sem
+    administrador e sem mudar o Python instalado. Sem a cópia, essas duas regras ficam só com a guarda.
   - Entradas alteradas voltam ao original depois de cada execução, e a execução conta como trava.
   - O `.git` do projeto fica somente leitura para o código e para as ferramentas do Executor.
   - Os processos que o script deixar rodando são encerrados, também quando o tempo acaba.
@@ -73,7 +79,7 @@
   `_winapi.CreateProcess` entrega a linha de comando corrompida. A conferência fica no evento
   `subprocess.Popen`, e a chamada direta a `_winapi.CreateProcess` passa a ser sempre bloqueada.
 - Casos de uso em `exemplos/casos-de-uso/`: uma biblioteca (python-slugify), uma documentação
-  Sphinx (Click) e um repositório de dados (ISO 3166-1) incorporando a v0.2.0 com extensões
+  Sphinx (Click) e um repositório de dados (ISO 3166-1) incorporando o sistema com extensões
   próprias, testados com o modelo simulado. O README da pasta lista o que faltou na interface.
   Nada muda na API.
 - Correções vindas das rodadas reais desses casos:

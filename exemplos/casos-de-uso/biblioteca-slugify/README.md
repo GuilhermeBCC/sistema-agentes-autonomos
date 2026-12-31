@@ -15,7 +15,7 @@
 ## Como rodar
 
 ```bash
-pip install "sistema-agentes @ git+https://github.com/GuilhermeBCC/sistema-agentes-autonomos@v0.2.0" text-unidecode
+pip install "sistema-agentes @ git+https://github.com/GuilhermeBCC/sistema-agentes-autonomos@v0.3.0" text-unidecode
 pytest test_caso_biblioteca.py                       # cópia mínima em fixture/, sem rede e sem custo
 
 pip download --no-deps --no-binary :all: python-slugify==8.0.4 && tar xzf python-slugify-8.0.4.tar.gz
