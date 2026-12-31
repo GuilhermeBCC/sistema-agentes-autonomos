@@ -342,11 +342,18 @@ def _instalar():
     _sys.addaudithook(copia["_hook"])
 
 
+def _acima_da_raiz(p):
+    """O caminho é uma das pastas que contêm a pasta de trabalho (que, portanto, existe)."""
+    rp = _caminho(p)
+    return rp is not None and rp != _RAIZ and _RAIZ.startswith(rp.rstrip(_os.sep) + _os.sep)
+
+
 def _adaptar_ao_conteiner():
-    """No contêiner do Windows, o que está fora da pasta não é legível. Duas funções do Python tropeçam
+    """No contêiner do Windows, o que está fora da pasta não é legível. Três funções do Python tropeçam
     nisso: `os.stat` dá "acesso negado" onde quem procura um arquivo nas pastas de cima espera "não
-    existe", e `os.mkdir` com modo 0o700 criaria uma pasta que nem o próprio contêiner abre."""
-    originais = {n: getattr(_os, n) for n in ("stat", "lstat", "mkdir")}
+    existe"; `os.mkdir` com modo 0o700 criaria uma pasta que nem o próprio contêiner abre; e, como as
+    pastas de cima parecem não existir, `os.makedirs` da própria pasta de trabalho tentaria criá-las."""
+    originais = {n: getattr(_os, n) for n in ("stat", "lstat", "mkdir", "makedirs")}
 
     def _fora(f):
         def achar(path, *args, **kw):
@@ -369,6 +376,16 @@ def _adaptar_ao_conteiner():
             if originais[n] in conjunto:
                 conjunto.add(f)
         setattr(_os, n, f)
+
+    def makedirs(name, mode=0o777, exist_ok=False):
+        # o makedirs original chama `os.makedirs` para cada pasta de cima: é aqui que a subida para
+        if _acima_da_raiz(name):
+            if exist_ok:
+                return
+            raise FileExistsError(17, "a pasta já existe", name)
+        originais["makedirs"](name, mode, exist_ok)
+
+    _os.makedirs = makedirs
 
 
 # os módulos que um processo Python já carregou quando a guarda entra

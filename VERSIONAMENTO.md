@@ -37,4 +37,4 @@ só podem ficar mais rígidas. Nenhuma atualização afrouxa uma trava sem uma v
 
 1. Atualize `version` no `pyproject.toml` e `__version__` em `src/agentes/__init__.py`.
 2. Escreva a entrada no `CHANGELOG.md`.
-3. Depois do merge na `main`, marque o commit: `git tag v0.2.0 && git push origin v0.2.0`.
+3. Depois do merge na `main`, marque o commit: `git tag -a v0.3.0 -m v0.3.0 && git push origin v0.3.0`.

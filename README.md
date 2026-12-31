@@ -164,7 +164,7 @@ humano revisar o caso.
   | Rede | sistema | sistema, com a cópia do Python; sem ela, **só a guarda** |
   | Ler pastas de `AGENTES_LEITURA_PROIBIDA` | sistema | sistema, com a cópia do Python; sem ela, **só a guarda** |
 
-  A guarda é uma barreira mais fraca que a do sistema. No Windows, rode uma vez
+  A guarda é uma barreira mais fraca que a do sistema. No Windows, rode uma vez por ambiente
   `python -m agentes.python_isolado preparar`: ele copia o Python e os pacotes em uso para
   `%LOCALAPPDATA%\sistema-agentes`, sem administrador e sem mexer na instalação original, e o Executor
   passa a rodar num contêiner do Windows (AppContainer) sem rede. `mostrar` diz o que seria feito, e

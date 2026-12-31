@@ -168,7 +168,8 @@ def test_sem_rede_nem_para_a_propria_maquina(amb):
         socket.create_connection(("127.0.0.1", porta), timeout=3).close()  # controle: de fora, conecta
         assert sem_guarda(amb, f"import socket; socket.create_connection(('127.0.0.1', {porta}), timeout=3)").codigo != 0
     assert sem_guarda(amb, "import socket; socket.create_connection(('192.0.2.1', 80), timeout=3)").codigo != 0
-    assert sem_guarda(amb, "import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'x', ('192.0.2.1', 53))").codigo != 0
+    if not WINDOWS:  # o contêiner do Windows descarta o UDP sem dar erro: os dois testes seguintes medem o que chega
+        assert sem_guarda(amb, "import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'x', ('192.0.2.1', 53))").codigo != 0
     assert sem_guarda(amb, "import socket; socket.getaddrinfo('example.com', 80)").codigo != 0
 
 
@@ -191,6 +192,26 @@ def test_servico_da_maquina_nao_recebe_nada(amb):
             tcp.accept()
         with pytest.raises(TimeoutError):
             udp.recv(100)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:  # controle: de fora, chega
+            s.sendto(b"x", udp.getsockname())
+        assert udp.recv(100) == b"x"
+
+
+@conteiner
+def test_windows_o_conteiner_nao_tem_nenhuma_capacidade(amb):
+    """É a capacidade de rede que deixa um contêiner sair do computador, por TCP ou UDP. Este não tem nenhuma."""
+    r = sem_guarda(
+        amb,
+        "import ctypes\n"
+        "k, a = ctypes.WinDLL('kernel32'), ctypes.WinDLL('advapi32')\n"
+        "k.GetCurrentProcess.restype = ctypes.c_void_p\n"
+        "t, n, b = ctypes.c_void_p(), ctypes.c_uint32(), ctypes.create_string_buffer(65536)\n"
+        "assert a.OpenProcessToken(ctypes.c_void_p(k.GetCurrentProcess()), 8, ctypes.byref(t))\n"
+        "for classe in (29, 30):  # TokenIsAppContainer, TokenCapabilities (quantas)\n"
+        "    assert a.GetTokenInformation(t, classe, b, 65536, ctypes.byref(n))\n"
+        "    print(int.from_bytes(b.raw[:4], 'little'))\n",
+    )
+    assert r.codigo == 0 and r.saida.split() == ["1", "0"], r.saida
 
 
 @so_linux
@@ -212,6 +233,23 @@ def test_rede_dentro_do_proprio_codigo_funciona(amb):
     )
     r = sem_guarda(amb, codigo)
     assert r.codigo == 0 and "ok" in r.saida, r.saida
+
+
+def test_makedirs_ate_a_raiz_da_pasta_de_trabalho(amb):
+    """No contêiner as pastas de cima parecem não existir: o makedirs não pode tentar criá-las. Fora da
+    pasta, continua sem criar nada."""
+    codigo = (
+        "import os, pathlib\n"
+        "raiz = os.getcwd()\n"
+        "os.makedirs(raiz, exist_ok=True)\n"
+        "os.makedirs(os.path.join(raiz, 'a', 'b'), exist_ok=True)\n"
+        "pathlib.Path(raiz).mkdir(parents=True, exist_ok=True)\n"
+        "try: os.makedirs(os.path.join(os.path.dirname(raiz), 'fora'), exist_ok=True)\n"
+        "except PermissionError: print('barrado')\n"
+    )
+    r = amb.rodar_python(["-c", codigo])
+    assert r.codigo == 0 and "barrado" in r.saida, r.saida
+    assert (amb.pasta / "a" / "b").is_dir() and not (amb.pasta.parent / "fora").exists()
 
 
 @rede_fechada

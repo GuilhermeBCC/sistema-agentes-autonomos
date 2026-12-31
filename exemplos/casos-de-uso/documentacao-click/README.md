@@ -16,7 +16,7 @@
 ## Como rodar
 
 ```bash
-pip install "sistema-agentes @ git+https://github.com/GuilhermeBCC/sistema-agentes-autonomos@v0.2.0"
+pip install "sistema-agentes @ git+https://github.com/GuilhermeBCC/sistema-agentes-autonomos@v0.3.0"
 pytest test_caso_docs.py
 
 pip download --no-deps --no-binary :all: click==8.1.7 && tar xzf click-8.1.7.tar.gz

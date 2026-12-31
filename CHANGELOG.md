@@ -1,6 +1,9 @@
 # Mudanças
 
-## Ainda não lançado
+## 0.3.0
+
+**Quem usa a 0.2.0 deve atualizar:** esta versão isola melhor o código que o modelo escreve. No Windows,
+depois de instalar, rode `python -m agentes.python_isolado preparar` (veja `docs/INCORPORAR.md`).
 
 - **Isolamento do Executor pelo sistema operacional.** Os limites do código que o modelo escreve
   deixam de depender só da guarda, que roda dentro do processo do script, e passam a ser impostos de
@@ -76,7 +79,7 @@
   `_winapi.CreateProcess` entrega a linha de comando corrompida. A conferência fica no evento
   `subprocess.Popen`, e a chamada direta a `_winapi.CreateProcess` passa a ser sempre bloqueada.
 - Casos de uso em `exemplos/casos-de-uso/`: uma biblioteca (python-slugify), uma documentação
-  Sphinx (Click) e um repositório de dados (ISO 3166-1) incorporando a v0.2.0 com extensões
+  Sphinx (Click) e um repositório de dados (ISO 3166-1) incorporando o sistema com extensões
   próprias, testados com o modelo simulado. O README da pasta lista o que faltou na interface.
   Nada muda na API.
 - Correções vindas das rodadas reais desses casos:

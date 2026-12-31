@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sistema-agentes"
-version = "0.2.0"
+version = "0.3.0"
 description = "Sistema de agentes agnóstico que leva o trabalho até o fim: um laço com 7 fases, travas no código, verificação por execução e extensões para qualquer projeto."
 requires-python = ">=3.10"
 dependencies = [

@@ -15,7 +15,7 @@
 ## Como rodar
 
 ```bash
-pip install "sistema-agentes @ git+https://github.com/GuilhermeBCC/sistema-agentes-autonomos@v0.2.0"
+pip install "sistema-agentes @ git+https://github.com/GuilhermeBCC/sistema-agentes-autonomos@v0.3.0"
 pytest test_caso_dados.py
 
 pip download --no-deps --no-binary :all: pycountry==24.6.1 && tar xzf pycountry-24.6.1.tar.gz
